@@ -1,3 +1,5 @@
+import { queryAllVoucherTypes } from './vouchers.mjs';
+
 const nameOf = value => value?.toString?.() ?? String(value ?? '');
 
 /** Inspect finalized runtime metadata only. Candidate names are evidence, not an asset binding. */
@@ -30,4 +32,33 @@ export async function inspectVoucherMetadata(api, { address = '', observedAt = n
       ? 'Voucher-related metadata names were found, but no authoritative Agent instrument-to-storage binding is documented; candidate names are not queried as a balance.'
       : 'No voucher-named pallet, storage item, or event was found in finalized runtime metadata. No asset ID or storage key was inferred.'
   };
+}
+
+/**
+ * Combined read-only voucher portfolio inspection covering finalized runtime
+ * metadata candidates plus independent tracking for Agent, MinerInferenceFee,
+ * and MinerBlockReward voucher types.
+ */
+export async function inspectVoucherPortfolioMetadata(api, {
+  address = '',
+  miner = '',
+  providers = {},
+  observedAt = new Date()
+} = {}) {
+  const metadata = await inspectVoucherMetadata(api, { address, observedAt });
+  const portfolio = await queryAllVoucherTypes({
+    address,
+    miner,
+    api,
+    providers,
+    now: () => new Date(observedAt)
+  });
+  return Object.freeze({
+    ...metadata,
+    vouchers: portfolio.vouchers,
+    summary: portfolio.summary,
+    readOnly: true,
+    signingAttempted: false,
+    transactionSubmitted: false
+  });
 }

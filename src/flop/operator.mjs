@@ -2,6 +2,7 @@ import { createReadOnlyFlopClient } from './client.mjs';
 import { discoverMinerOffers, compareOffers } from './discovery.mjs';
 import { assertFlopLiveMode } from './payment.mjs';
 import { createReviewPrompt } from '../review/prompt.mjs';
+import { checkNetworkHealth, evaluateQuoteEconomics, FIXED_U128_SCALE } from './network-health.mjs';
 
 function flopRaw(value) {
   if (!Number.isFinite(value) || value <= 0) throw new Error('FLOP spending limits must be positive finite values.');
@@ -19,13 +20,32 @@ export async function previewFlopReview({ files, config, deps = {} }) {
   const connection = await createReadOnlyFlopClient(config, { ...deps, sdk });
   try {
     const maxFlop = flopRaw(config.flopMaxPerRequest);
-    const offers = await discoverMinerOffers({ api: connection.api, miner: config.flopMiner, modelHash: config.flopModelHash, precision: config.flopModelPrecision, maxFlop }, sdk);
+    const maxFeeMultiplierRaw = BigInt(config.flopMaxFeeMultiplier ?? 50) * FIXED_U128_SCALE;
+    const maxFinalityLagBlocks = BigInt(config.flopMaxFinalityLagBlocks ?? 20);
+    const networkHealth = await checkNetworkHealth(connection.api, { maxFeeMultiplierRaw, maxFinalityLagBlocks });
+    const offers = await discoverMinerOffers({ api: connection.api, miner: config.flopMiner, modelHash: config.flopModelHash, precision: config.flopModelPrecision, maxFlop, indexerUrl: config.flopIndexerUrl }, sdk);
     const eligible = compareOffers(offers.offers, config.flopAgentAddress, sdk.sameSessionAccount);
     if (eligible.length === 0) throw new Error('No verified eligible miner offer is available for the configured account.');
     const prompt = createReviewPrompt(files);
-    const quote = await sdk.quoteDirectSession({ api: connection.api, signer: { address: config.flopAgentAddress }, miner: config.flopMiner, model: config.flopModel, endpoint: config.flopMinerEndpoint, indexerUrl: config.flopIndexerUrl, via: 'offer', maxFlop, maxTokens: config.flopMaxTokens, prompt: `${prompt.instructions}\n\n${prompt.input}` });
+    const quote = await sdk.quoteDirectSession({ api: connection.api, signer: { address: config.flopAgentAddress }, miner: config.flopMiner, model: config.flopModel, endpoint: config.flopMinerEndpoint, indexerUrl: config.flopIndexerUrl, via: 'offer', maxFlop, maxTokens: config.flopMaxTokens, maxFeeMultiplierRaw, prompt: `${prompt.instructions}\n\n${prompt.input}` });
     if (quote.required > maxFlop) throw new Error('Read-only quote exceeds FLOP_MAX_PER_REQUEST.');
-    return { provider: 'flop', mode: 'dry-run-quote', offerCount: eligible.length, quotedRaw: quote.required.toString(), availableRaw: quote.free.toString(), inferenceSubmitted: false };
+    const economics = evaluateQuoteEconomics(quote, {
+      maxPerRequestRaw: maxFlop,
+      maxFeeMultiplierRaw,
+      networkFeeMultiplierRaw: networkHealth.nextFeeMultiplierRaw
+    });
+    const ready = networkHealth.healthy && economics.allowed;
+    return {
+      provider: 'flop',
+      mode: 'dry-run-quote',
+      ready,
+      offerCount: eligible.length,
+      quotedRaw: quote.required.toString(),
+      availableRaw: quote.free.toString(),
+      networkHealth,
+      economics,
+      inferenceSubmitted: false
+    };
   } finally { await connection.disconnect(); }
 }
 

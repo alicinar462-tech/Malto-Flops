@@ -1,5 +1,3 @@
-const now = Date.now();
-
 function parseBigIntOrNull(value) {
   if (typeof value === 'bigint') return value;
   if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return BigInt(value);
@@ -8,6 +6,7 @@ function parseBigIntOrNull(value) {
 }
 
 function parseTimestampMs(value) {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : null;
   if (typeof value !== 'string' || !value.trim()) return null;
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? ms : null;
@@ -20,7 +19,7 @@ function compareOptionalBigIntAsc(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-export function rankMinerRecords(records, { model = null, ledgerEntries = [], nowMs = now, readinessMaxAgeMs = 300_000, minimumHistory = 5 } = {}) {
+export function rankMinerRecords(records, { model = null, ledgerEntries = [], nowMs = Date.now(), readinessMaxAgeMs = 300_000, minimumHistory = 5 } = {}) {
   if (!Array.isArray(records)) throw new TypeError('Miner records must be an array.');
   const history = new Map();
   for (const entry of ledgerEntries) {

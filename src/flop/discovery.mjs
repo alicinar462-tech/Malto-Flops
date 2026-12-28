@@ -1,4 +1,5 @@
 import { assertSessionKeyBytes } from './sdk-compat.mjs';
+import { canonicalHttps } from './endpoint-proof.mjs';
 
 const HASH = /^0x[\da-fA-F]{64}$/;
 
@@ -37,7 +38,7 @@ export async function discoverMinerOffers({ api, miner, modelHash, precision, ma
   const profileFn = sdk?.getFlopNetworkProfile;
   if (typeof list !== 'function' || typeof profileFn !== 'function') throw new Error('Installed FLOP SDK does not expose the verified direct-offer APIs.');
   profileFn('testnet'); // Force SDK validation that the requested network profile exists.
-  if (typeof indexerUrl !== 'string' || !/^https:\/\//.test(indexerUrl)) throw new Error('Offer source must be an explicitly configured HTTPS URL.');
+  if (!canonicalHttps(indexerUrl)) throw new Error('Offer source must be a canonical HTTPS origin URL.');
   const result = await list({ api, indexerUrl, miner, modelHash: Uint8Array.from(Buffer.from(modelHash.slice(2), 'hex')), precision, maxFlop });
   if (!result || !Array.isArray(result.offers)) throw new Error('FLOP SDK returned an invalid miner-offer response.');
   const offers = result.offers.filter(item => item?.offer && item.offer.miner && typeof item.offer.minEscrow === 'bigint' && item.minerSignature instanceof Uint8Array);

@@ -21,7 +21,8 @@ const CLOSE_RETRY_PATTERNS = [
 
 function redactSecrets(text) {
   return String(text ?? '')
-    .replace(/["']?(?:bearer|authorization|password|mnemonic|seed|private[_-]?key)["']?\s*[:=]\s*["']?[^\s"',;}]+["']?/gi, '[REDACTED]')
+    .replace(/["']?(?:bearer|authorization|password|mnemonic|seed|private[_-]?key|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret)["']?\s*[:=]\s*["']?[^\s"',;}]+["']?/gi, '[REDACTED]')
+    .replace(/\b0x[0-9a-f]{64}\b/gi, '[REDACTED_HEX32]')
     .slice(0, 300);
 }
 

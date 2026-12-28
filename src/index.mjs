@@ -21,7 +21,9 @@ import { planWorkload, selectTasks } from './workloads/manager.mjs';
 import { buildWorkloadReport } from './workloads/report.mjs';
 import { readWorkloadStore } from './workloads/store.mjs';
 import { validatorCoverage, validateSavedWorkloadResults } from './workloads/validators.mjs';
-import { inspectVoucherMetadata } from './flop/voucher-chain.mjs';
+import { inspectVoucherPortfolioMetadata } from './flop/voucher-chain.mjs';
+import { queryAllVoucherTypes } from './flop/vouchers.mjs';
+import { inspectMinerNodeStatus } from './flop/miner-node-status.mjs';
 
 function parseArgs(args) {
   const options = { json: false };
@@ -46,6 +48,7 @@ function parseArgs(args) {
     if (arg === '--validate-all') { options.validateAll = true; continue; }
     if (arg === '--validate-results') { options.validateResults = true; continue; }
     if (arg === '--voucher-status') { options.voucherStatus = true; continue; }
+    if (arg === '--miner-status') { options.minerStatus = true; continue; }
     if (arg === '--all') { options.allTasks = true; continue; }
     if (arg === '--authorize-live-once') { options.authorizeLiveOnce = true; continue; }
     if (arg === '--repo' || arg === '--pr' || arg === '--provider' || arg === '--model' || arg === '--miner-info' || arg === '--verify-miner' || arg === '--import-miner-ad' || arg === '--task' || arg === '--category' || arg === '--validate-task' || arg === '--validate-category' || arg === '--difficulty' || arg === '--random' || arg === '--parallel' || arg === '--max-task-turns' || arg === '--max-task-tokens' || arg === '--session-budget-flop' || arg === '--per-task-budget-flop' || arg === '--task-timeout-ms') {
@@ -60,7 +63,7 @@ function parseArgs(args) {
     throw new Error(`Unknown argument: ${arg}.`);
   }
   if (options.help) return options;
-  const modes = [options.report, options.reconcile, options.preflight, options.discover, options.connectivity, options.miners, options.models, options.tasks, options.workloadPlan, options.workloadReport, options.validatorCoverage, options.validateAll, options.validateResults, Boolean(options.validateTask), Boolean(options.validateCategory), options.voucherStatus, Boolean(options.minerInfo), Boolean(options.verifyMiner), Boolean(options.importMinerAd)].filter(Boolean);
+  const modes = [options.report, options.reconcile, options.preflight, options.discover, options.connectivity, options.miners, options.models, options.tasks, options.workloadPlan, options.workloadReport, options.validatorCoverage, options.validateAll, options.validateResults, Boolean(options.validateTask), Boolean(options.validateCategory), options.voucherStatus, options.minerStatus, Boolean(options.minerInfo), Boolean(options.verifyMiner), Boolean(options.importMinerAd)].filter(Boolean);
   if (modes.length > 1) throw new Error('Choose only one report, discovery, or miner inspection command.');
   if (options.authorizeLiveOnce && !options.liveOnce) throw new Error('--authorize-live-once is only valid with --live-once.');
   if (options.liveOnce && !options.authorizeLiveOnce) throw new Error('--live-once requires the explicit --authorize-live-once acknowledgement.');
@@ -132,7 +135,7 @@ try {
   const config = loadConfig();
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
-      console.log('Malto Flops\n\nReview: npm start -- --repo owner/repository --pr 123 --provider local|openai|flop [--json]\nConnectivity diagnostics: npm start -- --connectivity [--json]\nFLOP report: npm start -- --report [--json]\nDiscover miners: npm start -- --discover [--model model-id] [--full] [--diagnostics] [--json]\nList models: npm start -- --models [--json]\nList registry: npm start -- --miners [--verified] [--json]\nMiner details: npm start -- --miner-info SS58_ADDRESS [--json]\nImport signed miner ad: npm start -- --import-miner-ad FILE [--json]\nReverify miner: npm start -- --verify-miner SS58_ADDRESS [--json]\nList 50 workloads: npm start -- --tasks [--json]\nPlan only: npm start -- --workload-plan --task MF-001|--category math|--difficulty hard|--random 5|--all --session-budget-flop N --per-task-budget-flop N [--parallel 2] [--json]\nValidator coverage: npm start -- --validator-coverage [--json]\nRevalidate saved output: npm start -- --validate-results [--json]\nRevalidate task/category/all saved output: npm start -- --validate-task MF-001|--validate-category math|--validate-all [--json]\nVoucher runtime metadata diagnostics: npm start -- --voucher-status [--json]\nWorkload report: npm start -- --workload-report [--json]\nReconcile ledger: npm start -- --reconcile [--json]\nRead-only FLOP preflight: npm start -- --preflight [--json]');
+      console.log('Malto Flops\n\nReview: npm start -- --repo owner/repository --pr 123 --provider local|openai|flop [--json]\nConnectivity diagnostics: npm start -- --connectivity [--json]\nFLOP report: npm start -- --report [--json]\nDiscover miners: npm start -- --discover [--model model-id] [--full] [--diagnostics] [--json]\nList models: npm start -- --models [--json]\nList registry: npm start -- --miners [--verified] [--json]\nMiner details: npm start -- --miner-info SS58_ADDRESS [--json]\nMiner node status (read-only): npm start -- --miner-status [--json]\nImport signed miner ad: npm start -- --import-miner-ad FILE [--json]\nReverify miner: npm start -- --verify-miner SS58_ADDRESS [--json]\nList 50 workloads: npm start -- --tasks [--json]\nPlan only: npm start -- --workload-plan --task MF-001|--category math|--difficulty hard|--random 5|--all --session-budget-flop N --per-task-budget-flop N [--parallel 2] [--json]\nValidator coverage: npm start -- --validator-coverage [--json]\nRevalidate saved output: npm start -- --validate-results [--json]\nRevalidate task/category/all saved output: npm start -- --validate-task MF-001|--validate-category math|--validate-all [--json]\nVoucher runtime metadata diagnostics: npm start -- --voucher-status [--json]\nWorkload report: npm start -- --workload-report [--json]\nReconcile ledger: npm start -- --reconcile [--json]\nRead-only FLOP preflight: npm start -- --preflight [--json]');
   } else if (options.connectivity) {
     const sdk = await import('@flop-labs/sdk');
     let ledger = { entries: [] };
@@ -175,24 +178,77 @@ try {
       const sdk = await import('@flop-labs/sdk');
       const endpoint = sdk.getFlopNetworkProfile('testnet').rpc;
       const rpcProbe = await probeEndpoint({ name: 'FLOP Testnet RPC', url: endpoint, kind: 'rpc' });
-      if (rpcProbe.status !== 'reachable') result = { status: 'unavailable', address: config.flopAgentAddress || null, balanceRaw: null, history: null, candidates: [], observedAt: new Date().toISOString(), rpcStatus: rpcProbe.status, reason: `Finalized runtime metadata unavailable: ${rpcProbe.status}${rpcProbe.detail ? ` — ${rpcProbe.detail}` : ''}` };
-      else {
+      if (rpcProbe.status !== 'reachable') {
+        const portfolio = await queryAllVoucherTypes({ address: config.flopAgentAddress, miner: config.flopMiner });
+        result = { status: 'unavailable', address: config.flopAgentAddress || null, miner: config.flopMiner || null, balanceRaw: null, history: null, finalizedBlockHash: null, candidates: [], ...portfolio, rpcStatus: rpcProbe.status, reason: `Finalized runtime metadata unavailable: ${rpcProbe.status}${rpcProbe.detail ? ` — ${rpcProbe.detail}` : ''}` };
+      } else {
         connection = await createReadOnlyFlopClient(config, { sdk });
-        result = await inspectVoucherMetadata(connection.api, { address: config.flopAgentAddress });
+        result = await inspectVoucherPortfolioMetadata(connection.api, { address: config.flopAgentAddress, miner: config.flopMiner });
       }
     } catch (error) {
-      result = { status: 'unavailable', address: config.flopAgentAddress || null, balanceRaw: null, history: null, candidates: [], observedAt: new Date().toISOString(), reason: `Finalized runtime metadata could not be read: ${String(error?.message || 'RPC read failed').slice(0, 300)}` };
+      const portfolio = await queryAllVoucherTypes({ address: config.flopAgentAddress, miner: config.flopMiner });
+      result = { status: 'unavailable', address: config.flopAgentAddress || null, miner: config.flopMiner || null, balanceRaw: null, history: null, finalizedBlockHash: null, candidates: [], ...portfolio, reason: `Finalized runtime metadata could not be read: ${String(error?.message || 'RPC read failed').slice(0, 300)}` };
     } finally { if (connection) await connection.disconnect(); }
     if (options.json) console.log(JSON.stringify(result, null, 2));
     else {
       console.log('## Malto Flops — Voucher read-only diagnostics');
       console.log(`Status: ${result.status}`);
       console.log(`Agent: ${result.address || 'not configured'}`);
-      console.log(`Verified balance: unavailable`);
+      console.log(`Miner: ${config.flopMiner || 'not configured'}`);
       console.log(`Finalized block: ${result.finalizedBlockHash || 'unavailable'}`);
       console.log(`Metadata candidates: ${JSON.stringify(result.candidates || [])}`);
+      console.log('\nVoucher types:');
+      for (const voucher of result.vouchers || []) {
+        const balanceText = voucher.balanceRaw === null ? 'unavailable' : `${voucher.balanceRaw} ${voucher.unit || ''}`.trim();
+        const pendingText = voucher.pendingRaw === null ? 'unavailable' : `${voucher.pendingRaw} ${voucher.unit || ''}`.trim();
+        console.log(`- ${voucher.type}: status=${voucher.status} owner=${voucher.address || 'not configured'} balance=${balanceText} pending=${pendingText}${voucher.reason ? ` — ${voucher.reason}` : ''}`);
+      }
+      const totalText = result.summary?.verifiedTotalRaw == null
+        ? 'unavailable (verified only; pending/unavailable/unknown excluded)'
+        : `${result.summary.verifiedTotalRaw} ${result.summary.unit || ''}`.trim();
+      console.log(`\nVerified total: ${totalText}`);
+      console.log(`Counts: verified=${result.summary?.counts?.verified ?? 0} pending=${result.summary?.counts?.pending ?? 0} unavailable=${result.summary?.counts?.unavailable ?? 0} unknown=${result.summary?.counts?.unknown ?? 0}`);
       console.log(`Reason: ${result.reason}`);
       console.log('No voucher asset ID was inferred. No transaction was submitted.');
+    }
+  } else if (options.minerStatus) {
+    let localRecords = [];
+    try { localRecords = getMinerRecords(await readMinerRegistry(config.flopMinerRegistryPath)); } catch { /* local evidence is optional */ }
+    let result;
+    if (!config.flopMiner) {
+      result = await inspectMinerNodeStatus({ miner: '', localRecords });
+    } else {
+      let connection;
+      try {
+        const sdk = await import('@flop-labs/sdk');
+        const endpoint = sdk.getFlopNetworkProfile('testnet').rpc;
+        const rpcProbe = await probeEndpoint({ name: 'FLOP Testnet RPC', url: endpoint, kind: 'rpc' });
+        if (rpcProbe.status !== 'reachable') {
+          result = await inspectMinerNodeStatus({ miner: config.flopMiner, api: null, sdk, localRecords });
+          result = { ...result, rpcStatus: rpcProbe.status, errors: [`FLOP Testnet RPC unreachable (${rpcProbe.status})${rpcProbe.detail ? `: ${rpcProbe.detail}` : ''}`] };
+        } else {
+          connection = await createReadOnlyFlopClient(config, { sdk });
+          result = await inspectMinerNodeStatus({ miner: config.flopMiner, api: connection.api, sdk, localRecords });
+        }
+      } catch (error) {
+        result = await inspectMinerNodeStatus({ miner: config.flopMiner, api: null, sdk: null, localRecords });
+        result = { ...result, errors: [`Miner status read failed: ${String(error?.message || 'RPC error').slice(0, 240)}`] };
+      } finally { if (connection) await connection.disconnect(); }
+    }
+    if (options.json) console.log(JSON.stringify(result, null, 2));
+    else {
+      console.log('## Malto Flops — Miner node status (read-only)');
+      console.log(`Miner: ${result.miner.value || 'not configured'} [${result.miner.status}]`);
+      console.log(`Registration: ${result.registration.value} [${result.registration.status}]${result.registration.registeredAtBlock ? ` (block ${result.registration.registeredAtBlock})` : ''}`);
+      console.log(`Activation: ${result.activation.value === null ? 'unavailable' : result.activation.value} [${result.activation.status}]`);
+      console.log(`Operational state: ${result.operationalState.value} [${result.operationalState.status}]`);
+      console.log(`Stake: status=${result.stake.status} self=${result.stake.selfStakeRaw ?? 'unavailable'} delegated=${result.stake.delegatedStakeRaw ?? 'unavailable'} commission=${result.stake.commissionRate ?? 'unavailable'} rewards=${result.stake.totalRewardsEarnedRaw ?? 'unavailable'} sponsors=${result.stake.sponsorPositionsCount ?? 'unavailable'}`);
+      console.log(`Models: ${result.models.value ? result.models.value.join(', ') : 'unavailable'} [${result.models.status}]`);
+      console.log(`Capacity: verified=${result.capacity.verifiedCapacity ?? 'unavailable'} [${result.capacity.capacityStatus}] hint=${result.capacity.capacityHint ?? 'unavailable'} [${result.capacity.capacityHintStatus}]`);
+      console.log(`Last verified: ${result.lastVerifiedAt || 'unavailable'} | Checked: ${result.checkedAt}`);
+      console.log(`Source: ${result.source}`);
+      for (const err of result.errors || []) console.log(`Note: ${err}`);
+      console.log('Read-only status check. No signing, staking, status update, or transaction was submitted.');
     }
   } else if (options.workloadPlan) {
     const tasks = selectTasks({ ids: options.taskIds ?? [], category: options.category ?? null, difficulty: options.difficulty ?? null, randomCount: options.random == null ? null : Number(options.random) });
