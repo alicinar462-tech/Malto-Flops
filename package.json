@@ -1,0 +1,26 @@
+{
+  "name": "malto-flops",
+  "version": "0.1.0",
+  "description": "A dry-run-first GitHub pull request code review and FLOP inference tool",
+  "type": "module",
+  "bin": {
+    "malto-flops": "./src/index.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/index.mjs",
+    "test": "node --test",
+    "check": "node scripts/check.mjs",
+    "setup": "node scripts/setup.mjs"
+  },
+  "dependencies": {
+    "@flop-labs/sdk": "0.19.0",
+    "@polkadot/keyring": "14.0.3",
+    "@polkadot/util-crypto": "14.0.3",
+    "dotenv": "^16.4.7",
+    "openai": "^7.82.1",
+    "ws": "8.23.4"
+  }
+}
