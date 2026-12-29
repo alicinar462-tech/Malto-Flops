@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeTempDir } from './helpers/temp-dir.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { assertFlopLiveMode, reserveInference } from '../src/flop/payment.mjs';
 import { compareOffers, createPinnedOfferGuard, discoverMinerOffers, validateSignedOfferAtFinality } from '../src/flop/discovery.mjs';
@@ -157,7 +158,7 @@ test('opening evidence is recovered only from a finalized exact event and surviv
     assert.equal(ledger.entries[0].openingEvidence.blockHash, blockHash);
     assert.equal(ledger.entries[0].openingEvidence.event.method, 'ChannelOpened');
     assert.equal(ledger.entries[0].openingEvidence.finalized, true);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeTempDir(directory); }
 });
 
 test('ledger reserves quoted spending and blocks unresolved duplicate requests', async () => {
@@ -171,7 +172,7 @@ test('ledger reserves quoted spending and blocks unresolved duplicate requests',
     const ledger = JSON.parse(await readFile(path, 'utf8'));
     assert.equal(ledger.entries[0].status, 'reserved');
     assert.equal(summarizeLedger(ledger, 1001).pendingRequests, 1);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeTempDir(directory); }
 });
 
 test('single-use ledger authorization cannot be consumed twice, even after a terminal result', async () => {
@@ -181,7 +182,7 @@ test('single-use ledger authorization cannot be consumed twice, even after a ter
     const config = liveConfig({ FLOP_LEDGER_PATH: path, FLOP_MAX_REQUESTS: '3' });
     await reserveInference({ config, quotedRaw: 1n, singleUse: true });
     await assert.rejects(reserveInference({ config, quotedRaw: 1n, singleUse: true }), /already been consumed/);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeTempDir(directory); }
 });
 
 test('only SDK finalized settlement is counted as spent; posted settlement remains pending', async () => {
@@ -194,7 +195,7 @@ test('only SDK finalized settlement is counted as spent; posted settlement remai
     assert.equal(pending.status, 'pending-settlement');
     assert.equal(summarizeLedger(JSON.parse(await readFile(path, 'utf8'))).pendingRequests, 1);
     assert.equal(estimateVoucherEligibility({ minerPaidRaw: '10', aggregateGn: '2' }).verified, false);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeTempDir(directory); }
 });
 
 test('ambiguous session failures are persisted and block an automatic retry', async () => {
@@ -206,7 +207,7 @@ test('ambiguous session failures are persisted and block an automatic retry', as
     await markOperationUnknown(path, id, new Error('connection ended after submit'));
     await assert.rejects(reserveInference({ config, quotedRaw: 1n }), /unresolved/);
     assert.equal(summarizeLedger(JSON.parse(await readFile(path, 'utf8'))).pendingRequests, 1);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeTempDir(directory); }
 });
 
 test('dry-run FLOP preview uses read-only connection, offer discovery and quote only', async () => {
@@ -255,7 +256,7 @@ test('reconciliation finalizes a closed, explorer-verified paid settlement after
     assert.equal(ledger.entries[0].settlementObservations[0].source.includes('FLOPScan'), true);
     assert.equal(ledger.voucherObservations[0].status, 'unavailable');
     assert.equal(typeof ledger.voucherObservations[0].observedAt, 'string');
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeTempDir(directory); }
 });
 
 test('reconciliation records finalized refunded channels as failed', async () => {
@@ -268,7 +269,7 @@ test('reconciliation records finalized refunded channels as failed', async () =>
     const ledger = JSON.parse(await readFile(path, 'utf8'));
     assert.equal(ledger.entries[0].status, 'failed');
     assert.equal(ledger.entries[0].refundedRaw, '900');
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeTempDir(directory); }
 });
 
 test('reconciliation leaves a non-finalized channel pending and never submits a transaction', async () => {
@@ -283,7 +284,7 @@ test('reconciliation leaves a non-finalized channel pending and never submits a 
     assert.equal(requestMethod, 'GET');
     assert.equal(ledger.entries[0].status, 'pending-settlement');
     assert.equal(ledger.entries[0].settlementObservations[0].status, 'pending');
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeTempDir(directory); }
 });
 
 test('entries without a saved channel remain unresolved and voucher values stay unavailable', async () => {
@@ -300,7 +301,7 @@ test('entries without a saved channel remain unresolved and voucher values stay 
     assert.equal(voucher.status, 'unavailable');
     assert.equal(voucher.verifiedBalanceRaw, null);
     assert.equal(voucher.pendingRaw, null);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeTempDir(directory); }
 });
 
 test('reward analytics show unavailable ratios instead of zero when vouchers cannot be read', () => {
@@ -354,5 +355,5 @@ test('operator report reads balance and offers without changing the ledger', asy
     assert.equal(report.minerAvailability.status, 'available');
     assert.equal(report.vouchers.verifiedBalanceRaw, null);
     await assert.rejects(readFile(path, 'utf8'), /ENOENT/);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeTempDir(directory); }
 });

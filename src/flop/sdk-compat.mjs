@@ -89,7 +89,18 @@ export function checkSdkCompatibility(sdk) {
     channelIdV1: typeof compute?.channelIdV1 === 'function',
     readChannelPricePerGn: typeof compute?.readChannelPricePerGn === 'function',
     LongSession: typeof compute?.LongSession === 'function',
-    MinerHttpError: typeof sdk?.MinerHttpError === 'function' || typeof compute?.MinerHttpError === 'function'
+    MinerHttpError: typeof sdk?.MinerHttpError === 'function' || typeof compute?.MinerHttpError === 'function',
+    fetchProvenSessionInfo: typeof compute?.fetchProvenSessionInfo === 'function',
+    requestSessionInfoProof: typeof compute?.requestSessionInfoProof === 'function',
+    verifyProvenSessionInfo: typeof compute?.verifyProvenSessionInfo === 'function',
+    verifySessionInfoEvidence: typeof compute?.verifySessionInfoEvidence === 'function',
+    AuthenticatedMinerUnreadyError: typeof compute?.AuthenticatedMinerUnreadyError === 'function',
+    FileSessionStore: typeof compute?.FileSessionStore === 'function',
+    FileSpendJournal: typeof compute?.FileSpendJournal === 'function',
+    MinerSessionHost: typeof compute?.MinerSessionHost === 'function',
+    AgentSessionClient: typeof compute?.AgentSessionClient === 'function',
+    HttpSessionTransport: typeof compute?.HttpSessionTransport === 'function',
+    HttpValidatorDa: typeof compute?.HttpValidatorDa === 'function'
   });
   const required = [
     'getFlopNetworkProfile',

@@ -28,3 +28,9 @@ outputs/
 .malto-flops-miners.json.*
 .malto-flops-workloads.json
 .malto-flops-workloads.json.*
+.malto-flops-faucet-state.json
+.malto-flops-faucet-state.json.*
+.malto-flops-discovery.json
+.malto-flops-discovery.json.*
+.malto-flops-miner-evidence.json
+.malto-flops-miner-evidence.json.*

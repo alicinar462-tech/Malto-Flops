@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeTempDir } from './helpers/temp-dir.mjs';
 import { TASKS, validateTaskCatalog } from '../src/workloads/catalog.mjs';
 import { executeWorkload, planWorkload, selectTasks } from '../src/workloads/manager.mjs';
 import { potentialVoucherCeiling, rankEconomicOptions } from '../src/workloads/optimizer.mjs';
@@ -77,7 +78,7 @@ test('task result persistence is atomic and report never fabricates voucher cred
     assert.equal(report.failedOrUnverifiedTaskCount, 1);
     assert.equal(report.chainVerifiedAgentVoucherRaw, null);
     assert.equal(report.estimatedAgentVoucherRaw, null);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeTempDir(directory); }
 });
 
 test('voucher optimizer uses the official ceiling formula and leaves incomplete economics unranked', () => {

@@ -121,6 +121,80 @@ Defaults below match `src/config.mjs` and `.env.example`:
 - When FLOPScan is unreachable, finalized `Closed` channels stay `pending` because payout breakdowns (`minerPaid`, `burned`, `refunded`) require explorer data or event decoding.
 - The 50-task workload catalog supports planning, reporting, and saved-output validation; live multi-turn workload submission from the CLI is not yet wired to a live wallet.
 
+## SDK 0.19.0 Integration & Agent Miner Commands
+
+New read-only and dry-run commands verified against `@flop-labs/sdk@0.19.0`:
+
+```powershell
+npm start -- --miner-status [--json]
+npm start -- --voucher-status [--json]
+npm start -- --miner-worker-status [--json]
+npm start -- --miner-worker-start [--json]
+npm start -- --miner-worker-stop [--json]
+```
+
+Key SDK 0.19.0 integration guards:
+
+- **Signed session proofs (`src/flop/session-proof.mjs`)**: Wraps `fetchProvenSessionInfo`, `verifyProvenSessionInfo`, and `verifySessionInfoEvidence`. `selfReportedZeroDataRetention` is explicitly isolated as an unverified claim and never used for routing or eligibility.
+- **Persistent stores & DA guard (`src/flop/sdk-stores.mjs`)**: Wraps `FileSessionStore`, `FileSpendJournal`, `AgentSessionClient`, and `HttpSessionTransport` (HTTPS-only, blocked when `DRY_RUN=true`). `RetentionClass.Ephemeral` and `HttpValidatorDa` refs are never accepted as permanent DA proof.
+- **Independent voucher tracking (`src/flop/vouchers.mjs`)**: Tracks `Agent`, `MinerInferenceFee`, and `MinerBlockReward` independently with `verified`, `pending`, `unavailable`, and `unknown` states.
+- **Dry-run Agent Miner worker (`src/miner/`)**: Standalone lifecycle state machine and 8-stage task pipeline locked to `DRY_RUN=true` and `FLOP_LIVE_ENABLED=false`.
+
+## Native Testnet Faucet Request & Retry Scheduler (Stage AA)
+
+Independent FLOP Testnet faucet workflow using the official endpoint (`https://faucet.flop.network`) and `@flop-labs/sdk@0.19.0` protocol rules. Inference and payment defaults (`DRY_RUN=true`, `FLOP_LIVE_ENABLED=false`) remain unchanged.
+
+```powershell
+# Read-only diagnostics (never open wallet secrets to output, sign, mutate state, or send POST)
+npm start -- --wallet-status [--json]
+npm start -- --faucet-status [--json]
+npm start -- --faucet-report [--json]
+npm start -- --faucet-lock-status [--json]
+
+# Confirmed stale/corrupt lock recovery (refuses active PIDs; never sends POST or opens wallet)
+npm start -- --faucet-lock-recover --confirm [--json]
+
+# Claim commands (explicit authorization; open wallet keystore only when signing is required)
+npm start -- --faucet-request [--retry-minutes 720] [--json]
+npm start -- --faucet-watch [--retry-minutes 720] [--json]
+```
+
+Configuration:
+- `FLOP_FAUCET_RETRY_MINUTES=720` (default 12 hours; must be a positive integer)
+- `FLOP_FAUCET_STATE_PATH=.malto-flops-faucet-state.json` (gitignored, atomic writes, file-locked)
+- `FLOP_FAUCET_RECEIPT_KEY` (recommended: 64-char hex raw 32-byte key or a >=32-character passphrase with no whitespace; provision via process environment or secret manager — never commit it to Git or `.env.example`)
+
+Retry & safety behavior:
+- Checks `GET /chain` (exact Testnet genesis hash), `GET /limits` (open status, `funded`, `indexerReady`, and `/v1/testnet/agent-claims`), and diagnostic `GET /health` before signing.
+- Validates receipt key policy **before** signing or persisting a new nonce (`FAUCET_KEY_INVALID` / `FAUCET_KEY_MISSING` / `FAUCET_ACL_FAILED`).
+- Signs `flop-faucet-agent/v1|<genesisHash>|<ss58Address>|<nonce>` with the local keystore (`FLOP_WALLET_KEYSTORE`) only during explicit `--faucet-request` or `--faucet-watch`.
+- Writes the `nonce` and `requestOutcome: "unknown"` checkpoint atomically **before** sending `POST /v1/testnet/agent-claims`. If writing fails, no claim is sent.
+- Encrypts async `202` bearer receipts with AES-256-GCM (unique 12-byte IV, verified 16-byte auth tag). Restarts resume polling without re-signing or exposing tokens.
+- **Windows ACL policy (fail-closed)**: POSIX `0600` alone is not sufficient on Windows NTFS. A local `.key` file may only be used when read-only `icacls` inspection confirms owner full control `(F)`, no broad principals (`Everyone`, `BUILTIN\Users`, `Authenticated Users`), and **no inherited `(I)` ACEs**. If inherited ACEs remain (common in some sandboxed/shared folders), key creation and use fail closed with `FAUCET_ACL_FAILED`. Use `FLOP_FAUCET_RECEIPT_KEY` via your OS secret store or process environment instead of relying on a local `.key` file.
+- **Missing or changed encryption key**: Never generate a new key automatically or delete/overwrite an existing encrypted receipt. Restore the original `FLOP_FAUCET_RECEIPT_KEY` (or `.key` file) and resume polling with the preserved `currentNonce`.
+- **Unknown / pending claims**: Never replace a `pending` or `unknown` claim with a new nonce. Already-finalized claims are never resubmitted.
+- **Lock controls**: `--faucet-lock-status` is strictly read-only. `--faucet-lock-recover --confirm` refuses active PIDs (`FAUCET_LOCK_ACTIVE`), revalidates the lock immediately before deletion (`FAUCET_LOCK_CHANGED` if modified), provides no force override, never sends a `POST`, and keeps unresolved `requestOutcome: "unknown"` and `currentNonce` intact.
+
+## Dynamic Miner Discovery & Signed Offer Integration (Stage AH)
+
+Read-only dynamic discovery for active FLOP Testnet miners (excluding offline `m16`) using configurable discovery endpoints (`/pick`, `/live`, `/api/session-offers`, `/api/miners`):
+
+```powershell
+# Dynamic miner selection, live check, escrow check, and signed offer verification (read-only)
+npm start -- --miner-discovery --model qwen/qwen3-14b --flop 3 --json
+
+# Live miner list sorted least loaded first (read-only)
+npm start -- --miner-live-list --json
+```
+
+Safety guarantees:
+- Reuses HTTPS-only, SSRF, and `redirect: 'error'` protections from `src/flop/directory-providers/index.mjs`.
+- Strips executable `command` / `docker_command` / `shell` / `exec` / `cli` fields from API responses and never executes them.
+- Excludes offline miner `m16` from active selection.
+- Compares requested escrow against `/pick` `min_escrow_flop` and signed offer minimums without silently increasing spending.
+- Verifies signed offers using `@flop-labs/sdk@0.19.0` (`computeChannel.sessionOfferMessage`, `computeChannel.verify`, `computeChannel.sameSessionAccount`) and fails closed when `/api/session-offers` is empty, stale, mismatched, or expired.
+- Persists sanitized discovery evidence separately to `.malto-flops-discovery.json` (gitignored).
+
 ## Tests
 
 ```powershell

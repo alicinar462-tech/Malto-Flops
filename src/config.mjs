@@ -69,6 +69,8 @@ export function loadConfig(env = process.env) {
     flopMaxFinalityLagBlocks: parsePositiveInteger('FLOP_MAX_FINALITY_LAG_BLOCKS', env.FLOP_MAX_FINALITY_LAG_BLOCKS, 20),
     flopCloseSafetyBufferBlocks: parsePositiveInteger('FLOP_CLOSE_SAFETY_BUFFER_BLOCKS', env.FLOP_CLOSE_SAFETY_BUFFER_BLOCKS, 30),
     flopMinTurnBufferBlocks: parsePositiveInteger('FLOP_MIN_TURN_BUFFER_BLOCKS', env.FLOP_MIN_TURN_BUFFER_BLOCKS, 10),
+    flopFaucetRetryMinutes: parsePositiveInteger('FLOP_FAUCET_RETRY_MINUTES', env.FLOP_FAUCET_RETRY_MINUTES, 720),
+    flopFaucetStatePath: env.FLOP_FAUCET_STATE_PATH?.trim() || '.malto-flops-faucet-state.json',
     logLevel: env.LOG_LEVEL?.trim().toLowerCase() || 'info'
   });
 }

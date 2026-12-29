@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "isTemplate": true,
+  "isMock": true,
+  "templateNotice": "PLACEHOLDER ONLY — Do NOT import into the production Evidence Store. Replace all PLACEHOLDER values with real public operator evidence and remove isTemplate before submitting.",
+  "minerAccount": "PLACEHOLDER_SS58_MINER_ACCOUNT",
+  "endpoint": "https://PLACEHOLDER-canonical-lowercase-origin",
+  "genesisHash": "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
+  "enclaveKey": "0xPLACEHOLDER_64_HEX_ENCLAVE_KEY",
+  "modelIdentity": {
+    "requestedSlug": "PLACEHOLDER_REQUESTED_MODEL_SLUG",
+    "registryModel": "PLACEHOLDER_REGISTRY_MODEL_NAME",
+    "registryVersion": "PLACEHOLDER_REGISTRY_VERSION",
+    "modelHash": "0xPLACEHOLDER_64_HEX_MODEL_HASH",
+    "precision": 0,
+    "decodePolicyHash": "0xPLACEHOLDER_64_HEX_DECODE_POLICY_HASH",
+    "measuredRoot": "0xPLACEHOLDER_64_HEX_MEASURED_ROOT",
+    "backendModelName": "PLACEHOLDER_BACKEND_MODEL_NAME"
+  },
+  "endpointAd": {
+    "account_id": "PLACEHOLDER_64_LOWERCASE_HEX_NO_0X_DECODED_MINER_ACCOUNT",
+    "genesis_hash": "918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
+    "enclave_key": "PLACEHOLDER_64_LOWERCASE_HEX_NO_0X_ENCLAVE_KEY",
+    "endpoint": "https://PLACEHOLDER-canonical-lowercase-origin",
+    "model_identity_hash": "PLACEHOLDER_64_LOWERCASE_HEX_NO_0X_MODEL_IDENTITY_HASH",
+    "issued_at_ms": 0,
+    "signature": "PLACEHOLDER_128_LOWERCASE_HEX_NO_0X_SR25519_SIGNATURE"
+  },
+  "modelRegistry": {
+    "modelHash": "0xPLACEHOLDER_64_HEX_MODEL_HASH",
+    "measuredRoot": "0xPLACEHOLDER_64_HEX_MEASURED_ROOT",
+    "precision": 0,
+    "finalizedBlock": 0,
+    "observedAt": "PLACEHOLDER_ISO_8601_UTC_OBSERVED_AT",
+    "expiresAt": "PLACEHOLDER_ISO_8601_UTC_EXPIRES_AT",
+    "source": "PLACEHOLDER_FINALIZED_MODEL_REGISTRY_SOURCE"
+  },
+  "offer": {
+    "offerNonce": "PLACEHOLDER_OFFER_NONCE",
+    "enclaveKey": "0xPLACEHOLDER_64_HEX_ENCLAVE_KEY",
+    "expiryBlock": 0,
+    "finalizedBlock": 0,
+    "observedAt": "PLACEHOLDER_ISO_8601_UTC_OBSERVED_AT",
+    "expiresAt": "PLACEHOLDER_ISO_8601_UTC_EXPIRES_AT",
+    "source": "PLACEHOLDER_FINALIZED_OFFER_SOURCE"
+  },
+  "sessionProof": {
+    "trusted": false,
+    "isReady": false,
+    "enclaveKey": "0xPLACEHOLDER_64_HEX_ENCLAVE_KEY",
+    "genesisHash": "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
+    "observedAt": "PLACEHOLDER_ISO_8601_UTC_OBSERVED_AT",
+    "expiresAt": "PLACEHOLDER_ISO_8601_UTC_EXPIRES_AT",
+    "source": "PLACEHOLDER_SESSION_INFO_V2_SOURCE"
+  },
+  "timestamps": {
+    "observedAt": "PLACEHOLDER_ISO_8601_UTC_OBSERVED_AT",
+    "expiresAt": "PLACEHOLDER_ISO_8601_UTC_EXPIRES_AT"
+  },
+  "bundleHash": "PLACEHOLDER_OPTIONAL_SHA256_CANONICAL_BUNDLE_HASH"
+}

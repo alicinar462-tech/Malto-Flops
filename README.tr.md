@@ -68,3 +68,66 @@ npm run check
 - Doğrulanmış voucher bakiye/geçmiş sorgusu yetkili zincir binding belgelenene kadar `unavailable` kalır.
 - FLOPScan erişilemezken finalized `Closed` kanalların kesin ödeme/burn/refund kırılımı çıkarılamaz ve `pending` olarak tutulur.
 - 50 görevlik katalog CLI üzerinden dry-run planlama ve raporlama sağlar; canlı cüzdanla çok turlu çalıştırma henüz CLI'ye bağlanmamıştır.
+
+## SDK 0.19.0 Entegrasyonu ve Yeni Komutlar
+
+- `--miner-status [--json]`: `getMinerInfo` ve `getMinerSponsorPositionsByMiner` tabanlı salt-okunur miner profil/durum sorgusu.
+- `--voucher-status [--json]`: `Agent`, `MinerInferenceFee` ve `MinerBlockReward` türlerini bağımsız izleyen salt-okunur tanı.
+- `--miner-worker-status / --miner-worker-start / --miner-worker-stop [--json]`: `DRY_RUN=true` ve `FLOP_LIVE_ENABLED=false` kilitli bağımsız Agent Miner worker simülasyonu.
+- `src/flop/session-proof.mjs`: İmzalı session proof doğrulaması (`fetchProvenSessionInfo`, `verifyProvenSessionInfo`, `verifySessionInfoEvidence`); `selfReportedZeroDataRetention` doğrulanmış güvenlik özelliği sayılmaz.
+- `src/flop/sdk-stores.mjs`: `FileSessionStore`, `FileSpendJournal`, `AgentSessionClient`, `HttpSessionTransport` sarmalayıcıları ve `Ephemeral` / `HttpValidatorDa` verilerini kalıcı DA kanıtı saymayan güvenlik katmanı.
+
+## Yerel Testnet Faucet İsteği ve 720 Dakikalık Retry Zamanlayıcısı (Stage AA)
+
+Resmî FLOP Testnet faucet ucu (`https://faucet.flop.network`) ve `@flop-labs/sdk@0.19.0` protokol kuralları ile çalışan bağımsız faucet modülü. Varsayılan inference/ödeme güvenliği (`DRY_RUN=true`, `FLOP_LIVE_ENABLED=false`) korunur.
+
+```powershell
+# Salt-okunur tanı komutları (imza atmaz, state değiştirmez, POST göndermez, sır yazdırmaz)
+npm start -- --wallet-status [--json]
+npm start -- --faucet-status [--json]
+npm start -- --faucet-report [--json]
+npm start -- --faucet-lock-status [--json]
+
+# Onaylı bayat/bozuk kilit kurtarma (aktif PID'i reddeder; POST göndermez, cüzdan açmaz)
+npm start -- --faucet-lock-recover --confirm [--json]
+
+# Talep komutları (açık yetki gerektirir; yerel keystore yalnızca imzalama gerektiğinde açılır)
+npm start -- --faucet-request [--retry-minutes 720] [--json]
+npm start -- --faucet-watch [--retry-minutes 720] [--json]
+```
+
+Yapılandırma:
+- `FLOP_FAUCET_RETRY_MINUTES=720` (varsayılan 12 saat; pozitif tam sayı)
+- `FLOP_FAUCET_STATE_PATH=.malto-flops-faucet-state.json` (`.gitignore` içinde, atomik yazım ve dosya kilidi korumalı)
+- `FLOP_FAUCET_RECEIPT_KEY` (önerilen: 64 karakter hex 32 bayt anahtar veya boşluksuz en az 32 karakter parola; ortam değişkeni veya secret manager üzerinden verin, asla Git'e eklemeyin)
+
+Retry ve güvenlik davranışları:
+- İmzalama öncesinde `GET /chain` (kesin Testnet genesis hash), `GET /limits` (açık durum, `funded`, `indexerReady`, `/v1/testnet/agent-claims`) ve tanısal `GET /health` kontrolleri çalıştırılır.
+- Yeni talep imzalamadan ve yeni nonce üretmeden **önce** receipt şifreleme anahtarı politikası doğrulanır (`FAUCET_KEY_INVALID` / `FAUCET_KEY_MISSING` / `FAUCET_ACL_FAILED`).
+- `flop-faucet-agent/v1|<genesisHash>|<ss58Address>|<nonce>` mesajı yalnızca açık `--faucet-request` veya `--faucet-watch` sırasında yerel keystore (`FLOP_WALLET_KEYSTORE`) ile imzalanır.
+- `POST /v1/testnet/agent-claims` gönderilmeden **önce** `nonce` ve `requestOutcome: "unknown"` checkpoint'i atomik olarak yazılır. Yazım başarısız olursa talep gönderilmez.
+- Async `202` bearer receipt değerleri AES-256-GCM (benzersiz 12 bayt IV, doğrulanmış 16 bayt auth tag) ile şifrelenir; yeniden başlatmalarda tekrar imza atmadan kaldığı yerden polling yapılır.
+- **Windows ACL politikası (fail-closed)**: POSIX `0600` izni Windows NTFS'de tek başına yeterli değildir. Yerel `.key` dosyası yalnızca salt-okunur `icacls` doğrulaması sahip tam yetkisini `(F)`, geniş grup olmadığını ve **kalıtılmış `(I)` ACE bulunmadığını** teyit ederse kullanılabilir. Kalıtım kalmışsa (ör. sandbox klasörlerinde) `FAUCET_ACL_FAILED` ile fail-closed durulur. Yerel `.key` yerine `FLOP_FAUCET_RECEIPT_KEY` kullanın.
+- **Eksik veya değişmiş anahtar**: Mevcut şifreli receipt çözülemezse otomatik yeni anahtar üretilmez ve receipt silinmez/üzerine yazılmaz. Orijinal `FLOP_FAUCET_RECEIPT_KEY` (veya `.key`) geri yüklenmelidir.
+- **Bekleyen / belirsiz talepler**: `pending` veya `unknown` durumundaki bir talep **asla** yeni nonce ile değiştirilmemelidir. `finalized` olmuş talepler tekrar gönderilmez.
+- **Kilit kontrolleri**: `--faucet-lock-status` salt-okunurdur. `--faucet-lock-recover --confirm` aktif PID'i reddeder (`FAUCET_LOCK_ACTIVE`), silmeden hemen önce kilidi yeniden doğrular (`FAUCET_LOCK_CHANGED`), force override içermez, `POST` göndermez ve `requestOutcome: "unknown"` ile `currentNonce` değerini korur.
+
+## Dinamik Miner Keşfi ve İmzalı Offer Doğrulaması (Stage AH)
+
+Çevrimdışı `m16` hariç aktif FLOP Testnet miner'larını dinamik olarak (`/pick`, `/live`, `/api/session-offers`, `/api/miners`) sorgulayan salt-okunur keşif komutları:
+
+```powershell
+# Dinamik miner seçimi, canlı liste, escrow kontrolü ve imzalı offer doğrulaması (salt-okunur)
+npm start -- --miner-discovery --model qwen/qwen3-14b --flop 3 --json
+
+# Canlı miner listesi (salt-okunur)
+npm start -- --miner-live-list --json
+```
+
+Güvenlik garantileri:
+- `src/flop/directory-providers/index.mjs` içindeki yalnızca HTTPS, SSRF ve `redirect: 'error'` korumalarını yeniden kullanır.
+- Yanıtlardan dönen `command` / `docker_command` / `shell` / `exec` / `cli` alanlarını temizler ve **asla çalıştırmaz**.
+- Çevrimdışı `m16` miner'ını aktif aday listesinden hariç tutar.
+- İstenen escrow tutarını `/pick` `min_escrow_flop` ve imzalı offer minimumu ile karşılaştırır; harcamayı sessizce yükseltmez.
+- `@flop-labs/sdk@0.19.0` (`computeChannel.sessionOfferMessage`, `computeChannel.verify`, `computeChannel.sameSessionAccount`) ile imza doğrular; `/api/session-offers` boş, bayat, uyuşmaz veya süresi dolmuşsa fail-closed kalır.
+- Temizlenmiş keşif kanıtlarını `.malto-flops-discovery.json` dosyasına (`.gitignore` içinde, faucet state'ten ayrı) atomik olarak kaydeder.

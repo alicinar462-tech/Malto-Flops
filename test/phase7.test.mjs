@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeTempDir } from './helpers/temp-dir.mjs';
 import { discoverConfiguredSources, listCatalogModels } from '../src/flop/miner-discovery.mjs';
 
 const hashA = `0x${'a'.repeat(64)}`;
@@ -25,7 +26,7 @@ test('model-specific discovery filters candidates before offer lookup and report
     assert.equal(result.endpointAdvertisementSource.status, 'unavailable');
     assert.equal(result.endpointAdvertisementSource.route, null);
     assert.match(result.endpointAdvertisementSource.reason, /no client listing route/);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeTempDir(directory); }
 });
 
 test('full discovery uses a larger bounded candidate window', async () => {

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeTempDir } from './helpers/temp-dir.mjs';
 import {
   evaluateRefundEconomics,
   classifyChainOnlyReconciliation,
@@ -105,7 +106,7 @@ test('reconcileLedger falls back to chain-only read during FLOPScan outage witho
     assert.equal(ledger.entries[0].settlementObservations[0].ledgerStatus, 'pending-settlement');
     assert.equal(ledger.entries[0].refundEconomics.status, 'eligible');
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   }
 });
 
@@ -139,6 +140,6 @@ test('reconcileLedger flags chain vs FLOPScan conflict and refuses to promote to
     assert.equal(ledger.entries[0].chainState, 'Open');
     assert.equal(ledger.entries[0].reconciliationConflict.conflict, true);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   }
 });

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeTempDir } from './helpers/temp-dir.mjs';
 import { Keyring } from '@polkadot/keyring';
 import { cryptoWaitReady, encodeAddress } from '@polkadot/util-crypto';
 import { u8aToHex } from '@polkadot/util';
@@ -82,7 +83,7 @@ test('advertisement import verifies ad, current matching offer and fresh readine
     assert.equal(saved.records.length, 1);
     assert.equal(saved.records[0].endpointAd.signature, f.advertisement.signature);
     assert.equal(saved.records[0].evidence.find(item => item.kind === 'readiness').verified, true);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await removeTempDir(directory); }
 });
 
 test('onboarding rejects stale ads and advertisements without a matching enclave-key offer', async () => {

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile, access } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeTempDir } from './helpers/temp-dir.mjs';
 import { executeQuotedTaskTurns } from '../src/workloads/turn-engine.mjs';
 import { reserveInference } from '../src/flop/payment.mjs';
 import { withLedger } from '../src/flop/ledger.mjs';
@@ -116,7 +117,7 @@ test('reserveInference persists quoted escrow/fee fields without conflating with
     assert.equal(entry.minerPaidRaw, '0');
     assert.equal(entry.settledSpendRaw, null);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   }
 });
 
@@ -143,7 +144,7 @@ test('reconcileLedger keeps legacy ledger entries missing refundFeeRaw as unavai
     assert.equal(refund.refundFeeRaw, null);
     assert.equal(refund.autoRefundAllowed, false);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   }
 });
 
@@ -164,6 +165,6 @@ test('withLedger writes diagnostic metadata and refuses to auto-delete existing 
     );
     await access(lockPath);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   }
 });

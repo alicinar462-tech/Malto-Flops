@@ -24,6 +24,48 @@ import { validatorCoverage, validateSavedWorkloadResults } from './workloads/val
 import { inspectVoucherPortfolioMetadata } from './flop/voucher-chain.mjs';
 import { queryAllVoucherTypes } from './flop/vouchers.mjs';
 import { inspectMinerNodeStatus } from './flop/miner-node-status.mjs';
+import { createAgentMinerWorker, formatWorkerReportText } from './miner/agent-miner.mjs';
+import {
+  inspectWorkerLock,
+  recoverWorkerLock,
+  formatLockStatusText,
+  formatLockRecoveryText
+} from './miner/lock-diagnostics.mjs';
+import { runMinerPreflight, formatMinerPreflightText } from './flop/miner-preflight.mjs';
+import { readEvidenceStore, buildEvidenceReport, formatEvidenceReportText } from './flop/miner-evidence-store.mjs';
+import {
+  importOperatorEndpointAdFile,
+  buildOperatorEvidenceStatus,
+  formatOperatorStatusText
+} from './flop/evidence-pipeline.mjs';
+import { importOperatorEvidenceBundleFile } from './flop/miner-evidence-bundle.mjs';
+import { reconcileEvidenceStore, formatEvidenceReconciliationText } from './flop/evidence-reconciliation.mjs';
+import { fetchFlopMeshDirectory, fetchFrcrDirectory, mergeDirectoryCandidates } from './flop/directory-providers/index.mjs';
+import {
+  fetchDynamicLiveList,
+  formatDynamicDiscoveryText,
+  formatLiveListText,
+  runDynamicMinerDiscovery
+} from './flop/dynamic-discovery.mjs';
+import {
+  OFFICIAL_TESTNET_FAUCET_URL,
+  executeFaucetClaimCycle,
+  formatFaucetReportText,
+  formatFaucetStatusText,
+  formatFaucetWatcherOutput,
+  formatWalletStatusText,
+  inspectFaucetReadiness,
+  inspectLocalWalletIdentity,
+  loadLocalWalletSigner,
+  parseRetryMinutes,
+  runFaucetWatcher
+} from './flop/faucet.mjs';
+import {
+  inspectFaucetLock,
+  readFaucetState,
+  recoverStaleFaucetLock,
+  sanitizeFaucetStateForDisplay
+} from './flop/faucet-state.mjs';
 
 function parseArgs(args) {
   const options = { json: false };
@@ -49,11 +91,32 @@ function parseArgs(args) {
     if (arg === '--validate-results') { options.validateResults = true; continue; }
     if (arg === '--voucher-status') { options.voucherStatus = true; continue; }
     if (arg === '--miner-status') { options.minerStatus = true; continue; }
+    if (arg === '--miner-worker-status') { options.minerWorkerStatus = true; continue; }
+    if (arg === '--miner-worker-start') { options.minerWorkerStart = true; continue; }
+    if (arg === '--miner-worker-stop') { options.minerWorkerStop = true; continue; }
+    if (arg === '--miner-worker-report') { options.minerWorkerReport = true; continue; }
+    if (arg === '--miner-lock-status') { options.minerLockStatus = true; continue; }
+    if (arg === '--miner-lock-recover') { options.minerLockRecover = true; continue; }
+    if (arg === '--confirm-lock-recover') { options.confirmLockRecover = true; continue; }
+    if (arg === '--miner-preflight') { options.minerPreflight = true; continue; }
+    if (arg === '--miner-discovery') { options.minerDiscovery = true; continue; }
+    if (arg === '--miner-live-list') { options.minerLiveList = true; continue; }
+    if (arg === '--miner-evidence-report') { options.minerEvidenceReport = true; continue; }
+    if (arg === '--miner-evidence-reconcile') { options.minerEvidenceReconcile = true; continue; }
+    if (arg === '--miner-operator-status') { options.minerOperatorStatus = true; continue; }
+    if (arg === '--faucet-status') { options.faucetStatus = true; continue; }
+    if (arg === '--faucet-request') { options.faucetRequest = true; continue; }
+    if (arg === '--faucet-watch') { options.faucetWatch = true; continue; }
+    if (arg === '--faucet-report') { options.faucetReport = true; continue; }
+    if (arg === '--faucet-lock-status') { options.faucetLockStatus = true; continue; }
+    if (arg === '--faucet-lock-recover') { options.faucetLockRecover = true; continue; }
+    if (arg === '--wallet-status') { options.walletStatus = true; continue; }
+    if (arg === '--confirm') { options.confirm = true; continue; }
     if (arg === '--all') { options.allTasks = true; continue; }
     if (arg === '--authorize-live-once') { options.authorizeLiveOnce = true; continue; }
-    if (arg === '--repo' || arg === '--pr' || arg === '--provider' || arg === '--model' || arg === '--miner-info' || arg === '--verify-miner' || arg === '--import-miner-ad' || arg === '--task' || arg === '--category' || arg === '--validate-task' || arg === '--validate-category' || arg === '--difficulty' || arg === '--random' || arg === '--parallel' || arg === '--max-task-turns' || arg === '--max-task-tokens' || arg === '--session-budget-flop' || arg === '--per-task-budget-flop' || arg === '--task-timeout-ms') {
+    if (arg === '--repo' || arg === '--pr' || arg === '--provider' || arg === '--model' || arg === '--flop' || arg === '--miner-info' || arg === '--verify-miner' || arg === '--import-miner-ad' || arg === '--miner-evidence-import' || arg === '--miner-evidence-bundle-import' || arg === '--retry-minutes' || arg === '--task' || arg === '--category' || arg === '--validate-task' || arg === '--validate-category' || arg === '--difficulty' || arg === '--random' || arg === '--parallel' || arg === '--max-task-turns' || arg === '--max-task-tokens' || arg === '--session-budget-flop' || arg === '--per-task-budget-flop' || arg === '--task-timeout-ms') {
       if (options[arg.slice(2)] !== undefined || !args[i + 1] || args[i + 1].startsWith('--')) throw new Error(`Missing or duplicate value for ${arg}.`);
-      const names = { 'miner-info': 'minerInfo', 'verify-miner': 'verifyMiner', 'import-miner-ad': 'importMinerAd', 'task': 'taskIds', 'validate-task': 'validateTask', 'validate-category': 'validateCategory', 'session-budget-flop': 'sessionBudgetFlop', 'per-task-budget-flop': 'perTaskBudgetFlop', 'max-task-turns': 'maxTaskTurns', 'max-task-tokens': 'maxTaskTokens', 'task-timeout-ms': 'taskTimeoutMs' };
+      const names = { 'miner-info': 'minerInfo', 'verify-miner': 'verifyMiner', 'import-miner-ad': 'importMinerAd', 'miner-evidence-import': 'minerEvidenceImport', 'miner-evidence-bundle-import': 'minerEvidenceBundleImport', 'retry-minutes': 'retryMinutes', 'task': 'taskIds', 'validate-task': 'validateTask', 'validate-category': 'validateCategory', 'session-budget-flop': 'sessionBudgetFlop', 'per-task-budget-flop': 'perTaskBudgetFlop', 'max-task-turns': 'maxTaskTurns', 'max-task-tokens': 'maxTaskTokens', 'task-timeout-ms': 'taskTimeoutMs' };
       const name = names[arg.slice(2)] ?? arg.slice(2);
       if (name === 'taskIds') (options.taskIds ??= []).push(args[++i]);
       else options[name] = args[++i];
@@ -63,13 +126,17 @@ function parseArgs(args) {
     throw new Error(`Unknown argument: ${arg}.`);
   }
   if (options.help) return options;
-  const modes = [options.report, options.reconcile, options.preflight, options.discover, options.connectivity, options.miners, options.models, options.tasks, options.workloadPlan, options.workloadReport, options.validatorCoverage, options.validateAll, options.validateResults, Boolean(options.validateTask), Boolean(options.validateCategory), options.voucherStatus, options.minerStatus, Boolean(options.minerInfo), Boolean(options.verifyMiner), Boolean(options.importMinerAd)].filter(Boolean);
+  const modes = [options.report, options.reconcile, options.preflight, options.discover, options.connectivity, options.miners, options.models, options.tasks, options.workloadPlan, options.workloadReport, options.validatorCoverage, options.validateAll, options.validateResults, Boolean(options.validateTask), Boolean(options.validateCategory), options.voucherStatus, options.minerStatus, options.minerWorkerStatus, options.minerWorkerStart, options.minerWorkerStop, options.minerWorkerReport, options.minerLockStatus, options.minerLockRecover, options.minerPreflight, options.minerDiscovery, options.minerLiveList, options.minerEvidenceReport, options.minerEvidenceReconcile, options.minerOperatorStatus, options.faucetStatus, options.faucetRequest, options.faucetWatch, options.faucetReport, options.faucetLockStatus, options.faucetLockRecover, options.walletStatus, Boolean(options.minerEvidenceImport), Boolean(options.minerEvidenceBundleImport), Boolean(options.minerInfo), Boolean(options.verifyMiner), Boolean(options.importMinerAd)].filter(Boolean);
   if (modes.length > 1) throw new Error('Choose only one report, discovery, or miner inspection command.');
   if (options.authorizeLiveOnce && !options.liveOnce) throw new Error('--authorize-live-once is only valid with --live-once.');
   if (options.liveOnce && !options.authorizeLiveOnce) throw new Error('--live-once requires the explicit --authorize-live-once acknowledgement.');
   if (options.diagnostics && !options.discover) throw new Error('--diagnostics is only valid with --discover.');
   if (options.full && !options.discover) throw new Error('--full is only valid with --discover.');
   if (options.verified && !options.miners) throw new Error('--verified is only valid with --miners.');
+  if (options.flop !== undefined && !options.minerDiscovery) throw new Error('--flop is only valid with --miner-discovery.');
+  if (options.retryMinutes !== undefined && !options.faucetRequest && !options.faucetWatch) throw new Error('--retry-minutes is only valid with --faucet-request or --faucet-watch.');
+  if (options.confirm && !options.faucetLockRecover) throw new Error('--confirm is only valid with --faucet-lock-recover.');
+  if (options.faucetLockRecover && !options.confirm) throw new Error('--faucet-lock-recover requires explicit --confirm acknowledgement.');
   if ([options.taskIds, options.category, options.difficulty, options.random, options.allTasks, options.parallel, options.maxTaskTurns, options.maxTaskTokens, options.sessionBudgetFlop, options.perTaskBudgetFlop, options.taskTimeoutMs].some(value => value !== undefined) && !options.workloadPlan) throw new Error('Task selectors and limits require --workload-plan.');
   if (options.workloadPlan && [Boolean(options.tasks), Boolean(options.workloadReport)].some(Boolean)) throw new Error('Task listing, planning, and report are separate commands.');
   if (options.workloadPlan && [Boolean(options.taskIds?.length), Boolean(options.category), Boolean(options.difficulty), options.random != null, Boolean(options.allTasks)].filter(Boolean).length !== 1) throw new Error('Choose exactly one workload selector: --task, --category, --difficulty, --random, or --all.');
@@ -135,7 +202,80 @@ try {
   const config = loadConfig();
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
-      console.log('Malto Flops\n\nReview: npm start -- --repo owner/repository --pr 123 --provider local|openai|flop [--json]\nConnectivity diagnostics: npm start -- --connectivity [--json]\nFLOP report: npm start -- --report [--json]\nDiscover miners: npm start -- --discover [--model model-id] [--full] [--diagnostics] [--json]\nList models: npm start -- --models [--json]\nList registry: npm start -- --miners [--verified] [--json]\nMiner details: npm start -- --miner-info SS58_ADDRESS [--json]\nMiner node status (read-only): npm start -- --miner-status [--json]\nImport signed miner ad: npm start -- --import-miner-ad FILE [--json]\nReverify miner: npm start -- --verify-miner SS58_ADDRESS [--json]\nList 50 workloads: npm start -- --tasks [--json]\nPlan only: npm start -- --workload-plan --task MF-001|--category math|--difficulty hard|--random 5|--all --session-budget-flop N --per-task-budget-flop N [--parallel 2] [--json]\nValidator coverage: npm start -- --validator-coverage [--json]\nRevalidate saved output: npm start -- --validate-results [--json]\nRevalidate task/category/all saved output: npm start -- --validate-task MF-001|--validate-category math|--validate-all [--json]\nVoucher runtime metadata diagnostics: npm start -- --voucher-status [--json]\nWorkload report: npm start -- --workload-report [--json]\nReconcile ledger: npm start -- --reconcile [--json]\nRead-only FLOP preflight: npm start -- --preflight [--json]');
+      console.log('Malto Flops\n\nReview: npm start -- --repo owner/repository --pr 123 --provider local|openai|flop [--json]\nConnectivity diagnostics: npm start -- --connectivity [--json]\nFLOP report: npm start -- --report [--json]\nDiscover miners: npm start -- --discover [--model model-id] [--full] [--diagnostics] [--json]\nDynamic miner discovery (read-only): npm start -- --miner-discovery [--model qwen/qwen3-14b] [--flop 3] [--json]\nDynamic live miner list (read-only): npm start -- --miner-live-list [--json]\nList models: npm start -- --models [--json]\nList registry: npm start -- --miners [--verified] [--json]\nMiner details: npm start -- --miner-info SS58_ADDRESS [--json]\nMiner node status (read-only): npm start -- --miner-status [--json]\nMiner worker status (dry-run): npm start -- --miner-worker-status [--json]\nMiner worker start (dry-run): npm start -- --miner-worker-start [--json]\nMiner worker stop (dry-run): npm start -- --miner-worker-stop [--json]\nImport signed miner ad: npm start -- --import-miner-ad FILE [--json]\nReverify miner: npm start -- --verify-miner SS58_ADDRESS [--json]\nList 50 workloads: npm start -- --tasks [--json]\nPlan only: npm start -- --workload-plan --task MF-001|--category math|--difficulty hard|--random 5|--all --session-budget-flop N --per-task-budget-flop N [--parallel 2] [--json]\nValidator coverage: npm start -- --validator-coverage [--json]\nRevalidate saved output: npm start -- --validate-results [--json]\nRevalidate task/category/all saved output: npm start -- --validate-task MF-001|--validate-category math|--validate-all [--json]\nVoucher runtime metadata diagnostics: npm start -- --voucher-status [--json]\nWorkload report: npm start -- --workload-report [--json]\nReconcile ledger: npm start -- --reconcile [--json]\nRead-only FLOP preflight: npm start -- --preflight [--json]\nWallet status (read-only): npm start -- --wallet-status [--json]\nFaucet status (read-only): npm start -- --faucet-status [--json]\nFaucet report (read-only): npm start -- --faucet-report [--json]\nFaucet lock status (read-only): npm start -- --faucet-lock-status [--json]\nFaucet lock recover (stale/corrupt only): npm start -- --faucet-lock-recover --confirm [--json]\nFaucet request (explicit single claim): npm start -- --faucet-request [--retry-minutes N] [--json]\nFaucet watch (foreground retry loop): npm start -- --faucet-watch [--retry-minutes N] [--json]');
+  } else if (options.walletStatus) {
+    let faucetWalletAddress = null;
+    try {
+      const faucetState = await readFaucetState(config.flopFaucetStatePath, { defaultRetryMinutes: config.flopFaucetRetryMinutes });
+      faucetWalletAddress = faucetState?.walletAddress || null;
+    } catch { /* read-only wallet check continues without mutating state */ }
+    const result = await inspectLocalWalletIdentity({
+      keystorePath: config.flopWalletKeystore,
+      passwordEnv: config.flopKeyPasswordEnv,
+      network: config.flopNetwork,
+      expectedAddress: config.flopAgentAddress || null,
+      faucetWalletAddress
+    });
+    if (options.json) console.log(JSON.stringify(result, null, 2));
+    else console.log(formatWalletStatusText(result));
+  } else if (options.faucetStatus) {
+    const result = await inspectFaucetReadiness({ endpoint: OFFICIAL_TESTNET_FAUCET_URL });
+    if (options.json) console.log(JSON.stringify(result, null, 2));
+    else console.log(formatFaucetStatusText(result));
+  } else if (options.faucetReport) {
+    const state = await readFaucetState(config.flopFaucetStatePath, { defaultRetryMinutes: config.flopFaucetRetryMinutes });
+    if (options.json) console.log(JSON.stringify({ mode: 'read-only', network: 'testnet', state: sanitizeFaucetStateForDisplay(state) }, null, 2));
+    else console.log(formatFaucetReportText(state));
+  } else if (options.faucetLockStatus) {
+    const status = await inspectFaucetLock(config.flopFaucetStatePath);
+    const { rawSnapshot, ...safeStatus } = status;
+    if (options.json) console.log(JSON.stringify({ mode: 'read-only', ...safeStatus }, null, 2));
+    else console.log(`Malto Flops – Faucet Lock Status (read-only)\nLocked: ${safeStatus.locked}\nLock path: ${safeStatus.lockPath}\nPID: ${safeStatus.pid ?? 'none'}\nPID alive: ${safeStatus.pidAlive}\nCorrupt: ${safeStatus.corrupt}\nCreated: ${safeStatus.createdAt || 'none'}`);
+  } else if (options.faucetLockRecover) {
+    const initial = await inspectFaucetLock(config.flopFaucetStatePath);
+    const res = await recoverStaleFaucetLock(config.flopFaucetStatePath, {
+      confirm: true,
+      expectedLockToken: initial.lockToken ?? undefined,
+      expectedPid: initial.pid ?? undefined,
+      expectedCreatedAt: initial.createdAt ?? undefined
+    });
+    const { rawSnapshot, ...safeStatus } = res.status || {};
+    const out = { mode: 'lock-recovery', recovered: res.recovered, reason: res.reason, status: safeStatus, faucetPostSent: false, walletOpened: false };
+    if (options.json) console.log(JSON.stringify(out, null, 2));
+    else console.log(`Malto Flops – Faucet Lock Recovery\nRecovered: ${out.recovered}\nReason: ${out.reason}\nFaucet POST sent: no\nWallet opened: no`);
+  } else if (options.faucetRequest) {
+    const retryMinutes = parseRetryMinutes(options.retryMinutes, config.flopFaucetRetryMinutes);
+    const signer = await loadLocalWalletSigner({ keystorePath: config.flopWalletKeystore, passwordEnv: config.flopKeyPasswordEnv });
+    const outcome = await executeFaucetClaimCycle({
+      statePath: config.flopFaucetStatePath,
+      endpoint: OFFICIAL_TESTNET_FAUCET_URL,
+      retryMinutes,
+      signer
+    });
+    if (options.json) console.log(JSON.stringify(outcome, null, 2));
+    else console.log(formatFaucetReportText(outcome.state));
+  } else if (options.faucetWatch) {
+    const retryMinutes = parseRetryMinutes(options.retryMinutes, config.flopFaucetRetryMinutes);
+    const signer = await loadLocalWalletSigner({ keystorePath: config.flopWalletKeystore, passwordEnv: config.flopKeyPasswordEnv });
+    const controller = new AbortController();
+    const interrupt = () => controller.abort(new Error('Faucet watcher stopped by operator (Ctrl+C).'));
+    process.once('SIGINT', interrupt);
+    try {
+      const result = await runFaucetWatcher({
+        statePath: config.flopFaucetStatePath,
+        endpoint: OFFICIAL_TESTNET_FAUCET_URL,
+        retryMinutes,
+        signer,
+        signal: controller.signal,
+        onUpdate: outcome => {
+          if (options.json) console.log(JSON.stringify(outcome));
+          else console.log(formatFaucetWatcherOutput(outcome.state, { faucetStatus: outcome.readiness?.faucetStatus || 'UNKNOWN', watcherActive: !outcome.decision.stopWatcher }));
+        }
+      });
+      if (result.stopped) process.exitCode = 130;
+    } finally {
+      process.removeListener('SIGINT', interrupt);
+    }
   } else if (options.connectivity) {
     const sdk = await import('@flop-labs/sdk');
     let ledger = { entries: [] };
@@ -250,6 +390,145 @@ try {
       for (const err of result.errors || []) console.log(`Note: ${err}`);
       console.log('Read-only status check. No signing, staking, status update, or transaction was submitted.');
     }
+  } else if (options.minerWorkerStatus || options.minerWorkerStart || options.minerWorkerStop || options.minerWorkerReport) {
+    const worker = createAgentMinerWorker({
+      minerAddress: config.flopMiner || null,
+      dryRun: true,
+      liveEnabled: false
+    });
+    if (options.minerWorkerReport) {
+      const report = await worker.getReport();
+      if (options.json) console.log(JSON.stringify(report, null, 2));
+      else console.log(formatWorkerReportText(report));
+    } else {
+      let result;
+      if (options.minerWorkerStart) {
+        result = await worker.start({ runCycleImmediately: true });
+      } else if (options.minerWorkerStop) {
+        result = await worker.stop({ reason: 'Stopped via --miner-worker-stop CLI command.' });
+      } else {
+        result = await worker.getStatus({ readVouchers: true });
+      }
+      if (options.json) console.log(JSON.stringify(result, null, 2));
+      else {
+        const actionLabel = options.minerWorkerStart ? 'start (dry-run)' : (options.minerWorkerStop ? 'stop (dry-run)' : 'status (dry-run)');
+        console.log(`## Malto Flops — Agent Miner worker ${actionLabel}`);
+        console.log(`Mode: ${result.mode} | Live enabled: false | Running: ${result.running ?? (result.status === 'running')}`);
+        console.log(`Worker state: ${result.workerState ?? 'unknown'} | Lifecycle: ${result.lifecycle?.state ?? 'unknown'} (verifiedByChain=${Boolean(result.lifecycle?.verifiedByChain)})`);
+        console.log(`Processed tasks: ${result.processedTaskCount ?? 0} | Recoveries: ${result.recoveryCount ?? 0}`);
+        if (result.report?.totals) {
+          const t = result.report.totals;
+          console.log(`Summary: recorded=${t.recorded} completed=${t.completed} simulated=${t.unavailable} failed=${t.totalFailed} duplicates=${t.skippedDuplicate} avgLatencyMs=${result.report.latencyMs?.avg ?? 'n/a'}`);
+        }
+        if (Array.isArray(result.cycleResults) && result.cycleResults.length) {
+          console.log('\nCycle tasks:');
+          for (const task of result.cycleResults) {
+            console.log(`- ${task.taskId}: status=${task.status} proof=${task.proof?.status ?? 'unavailable'} ackSent=${task.ackSent} settlement=${task.settlement?.status ?? 'unavailable'}`);
+          }
+        }
+        if (result.vouchers?.summary) {
+          const verifiedTotal = result.vouchers.summary.verifiedTotalRaw ?? 'unavailable (dry-run / no verified voucher API)';
+          console.log(`Vouchers (verified total): ${verifiedTotal}`);
+        }
+        if (result.lastError) console.log(`Last error: ${result.lastError}`);
+        console.log('Dry-run worker only. No live task acceptance, signing, staking, proof fabrication, or voucher claim occurred.');
+      }
+    }
+  } else if (options.minerLockStatus) {
+    const info = await inspectWorkerLock();
+    if (options.json) console.log(JSON.stringify(info, null, 2));
+    else console.log(formatLockStatusText(info));
+  } else if (options.minerLockRecover) {
+    const confirmed = Boolean(options.confirmLockRecover);
+    const result = await recoverWorkerLock({
+      confirm: confirmed,
+      operatorConfirmed: confirmed
+    });
+    if (options.json) console.log(JSON.stringify(result, null, 2));
+    else console.log(formatLockRecoveryText(result));
+  } else if (options.minerPreflight) {
+    const report = await runMinerPreflight({
+      network: config.flopNetwork || 'testnet',
+      minerAccount: config.flopMiner || null,
+      modelIdentity: config.flopModel || null
+    });
+    if (options.json) console.log(JSON.stringify(report, null, 2));
+    else console.log(formatMinerPreflightText(report));
+  } else if (options.minerLiveList) {
+    const live = await fetchDynamicLiveList();
+    if (options.json) console.log(JSON.stringify(live, null, 2));
+    else console.log(formatLiveListText(live));
+  } else if (options.minerDiscovery) {
+    const requestedModel = options.model || 'qwen/qwen3-14b';
+    const requestedFlop = options.flop !== undefined ? Number(options.flop) : 3;
+    const [dynamicResult, flopmeshRes, frcrRes] = await Promise.all([
+      runDynamicMinerDiscovery({
+        model: requestedModel,
+        flop: requestedFlop,
+        genesisHashHex: config.flopGenesisHash || undefined
+      }),
+      fetchFlopMeshDirectory().catch(err => ({ ok: false, candidates: [], error: String(err?.message || 'FLOPMesh unreachable') })),
+      fetchFrcrDirectory().catch(err => ({ ok: false, candidates: [], error: String(err?.message || 'FRCR unreachable') }))
+    ]);
+    const candidates = mergeDirectoryCandidates([flopmeshRes.candidates || [], frcrRes.candidates || []]);
+    const result = {
+      ...dynamicResult,
+      communityDirectories: {
+        flopmesh: { ok: Boolean(flopmeshRes.ok), count: (flopmeshRes.candidates || []).length, error: flopmeshRes.error || null },
+        frcr: { ok: Boolean(frcrRes.ok), count: (frcrRes.candidates || []).length, error: frcrRes.error || null },
+        candidateCount: candidates.length,
+        signedEndpointAdsFound: candidates.filter(c => Boolean(c.endpointAd)).length,
+        note: 'Community directory entries are untrusted discovery hints only; no candidate is eligible without a fresh signed MinerEndpointAd and verified session proof.'
+      }
+    };
+    if (options.json) console.log(JSON.stringify(result, null, 2));
+    else {
+      console.log(formatDynamicDiscoveryText(dynamicResult));
+      console.log(`Community hints: FLOPMesh=${result.communityDirectories.flopmesh.count} FRCR=${result.communityDirectories.frcr.count} (untrusted hints only)`);
+    }
+  } else if (options.minerEvidenceReport) {
+    const store = await readEvidenceStore();
+    const report = buildEvidenceReport(store);
+    if (options.json) console.log(JSON.stringify(report, null, 2));
+    else console.log(formatEvidenceReportText(report));
+  } else if (options.minerEvidenceReconcile) {
+    const store = await readEvidenceStore();
+    const report = reconcileEvidenceStore(store);
+    if (options.json) console.log(JSON.stringify(report, null, 2));
+    else console.log(formatEvidenceReconciliationText(report));
+  } else if (options.minerOperatorStatus) {
+    const status = await buildOperatorEvidenceStatus();
+    if (options.json) console.log(JSON.stringify(status, null, 2));
+    else console.log(formatOperatorStatusText(status));
+  } else if (options.minerEvidenceImport) {
+    const result = await importOperatorEndpointAdFile({
+      filePath: options.minerEvidenceImport,
+      genesisHash: config.flopGenesisHash || null,
+      miner: config.flopMinerAddress || null,
+      endpoint: config.flopMinerEndpoint || null,
+      enclaveKey: config.flopMinerEnclaveKey || null,
+      modelIdentity: config.flopModel || null
+    });
+    if (options.json) console.log(JSON.stringify(result, null, 2));
+    else {
+      console.log(`## Malto Flops — Miner Evidence Import (${result.status})`);
+      console.log(`ok=${result.ok} saved=${result.saved} — ${result.reason}`);
+    }
+    if (!result.ok) process.exitCode = 1;
+  } else if (options.minerEvidenceBundleImport) {
+    const result = await importOperatorEvidenceBundleFile({
+      filePath: options.minerEvidenceBundleImport,
+      expectedGenesisHash: config.flopGenesisHash || null,
+      expectedMiner: config.flopMinerAddress || null,
+      expectedEndpoint: config.flopMinerEndpoint || null,
+      expectedEnclaveKey: config.flopMinerEnclaveKey || null
+    });
+    if (options.json) console.log(JSON.stringify(result, null, 2));
+    else {
+      console.log(`## Malto Flops — Miner Evidence Bundle Import (${result.status})`);
+      console.log(`ok=${result.ok} saved=${result.saved} isMock=${result.isMock ?? false} — ${result.reason}`);
+    }
+    if (!result.ok) process.exitCode = 1;
   } else if (options.workloadPlan) {
     const tasks = selectTasks({ ids: options.taskIds ?? [], category: options.category ?? null, difficulty: options.difficulty ?? null, randomCount: options.random == null ? null : Number(options.random) });
     const plan = planWorkload({ tasks, sessionBudgetFlop: options.sessionBudgetFlop, perTaskBudgetFlop: options.perTaskBudgetFlop, parallelism: options.parallel == null ? 1 : Number(options.parallel), maxTaskTurns: options.maxTaskTurns == null ? 5 : Number(options.maxTaskTurns), maxTaskTokens: options.maxTaskTokens == null ? 4_000 : Number(options.maxTaskTokens), timeoutMs: options.taskTimeoutMs == null ? 120_000 : Number(options.taskTimeoutMs) });
