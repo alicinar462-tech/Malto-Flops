@@ -181,7 +181,10 @@ Read-only dynamic discovery for active FLOP Testnet miners (excluding offline `m
 
 ```powershell
 # Dynamic miner selection, live check, bounded signed-offer polling, escrow check, and 8-stage eligibility report (read-only)
-npm start -- --miner-discovery --model qwen/qwen3-14b --flop 3 --offer-poll-attempts 3 --offer-poll-interval-ms 250 --json
+npm start -- --miner-discovery --model qwen/qwen3-14b --flop 3 --offer-poll-attempts 3 --offer-poll-interval-ms 250 [--operator-bundle path/to/bundle.json] --json
+
+# Offline operator evidence bundle import (fails closed on mock/template/secrets/invalid signatures)
+npm start -- --miner-evidence-bundle-import path/to/bundle.json --json
 
 # Live miner list sorted least loaded first (read-only)
 npm start -- --miner-live-list --json
@@ -195,7 +198,8 @@ Safety guarantees & polling behavior:
 - Compares requested escrow against `/pick` `min_escrow_flop` and signed offer minimums without silently increasing spending.
 - Verifies signed offers using `@flop-labs/sdk@0.19.0` (`computeChannel.sessionOfferMessage`, `computeChannel.verify`, `computeChannel.sameSessionAccount`) and rejects invalid signatures, expired or future-dated offers, identity/endpoint/model/`modelHash` mismatches (including missing `modelHash` when expected), and insufficient escrow.
 - Reports 8 granular eligibility stages per candidate: (1) Miner discovered, (2) Miner advertised, (3) Signed session offer found, (4) Signed session offer verified, (5) Signed endpoint advertisement found, (6) Signed endpoint advertisement verified, (7) Session proof verified, and (8) Final eligibility. Unsigned metadata never results in `eligible: true`.
-- **MinerEndpointAd acquisition status (Stage AJ)**: Inspecting installed `@flop-labs/sdk@0.19.0` (`dist/miner-admission.js`, `dist/miner-admission.d.ts`) confirms `POST /miner-endpoint` (mailbox publish) and `POST <endpoint>/session/info-proof` (session proof challenge), with **no public GET listing route** for signed `MinerEndpointAd` records. Furthermore, `verifyMinerEndpointAd`, `minerEndpointMessage`, and `modelIdentityHash` are not re-exported from the top-level package or `computeChannel`, so local verification uses `src/flop/endpoint-proof.mjs`. Operators must supply the signed 7-field `MinerEndpointAd` JSON record (`account_id`, `genesis_hash`, `enclave_key`, `endpoint`, `model_identity_hash`, `issued_at_ms`, `signature`). Direct remote fetching of `https://github.com/Tayadesu/flop-testnet-miners` was blocked by environment policy during this audit, so no undocumented routes from that repository are assumed.
+- **Offline operator evidence intake (Stage AK)**: `--operator-bundle FILE` validates an operator-supplied v1 JSON bundle against the discovered candidate (`genesisHash`, `miner`, `endpoint`, `enclaveKey`, 7-field `MinerEndpointAd` `sr25519` signature and 5-minute freshness, `modelRegistry`, `offer`, and `sessionProof`). Template (`isTemplate: true`), mock (`isMock: true`), secret-bearing, stale, future-dated, or mismatched bundles are rejected fail-closed and never produce `eligible: true`.
+- **MinerEndpointAd acquisition & session proof status (Stages AJ–AK)**: Inspecting installed `@flop-labs/sdk@0.19.0` (`dist/miner-admission.js`, `dist/miner-admission.d.ts`) confirms `POST /miner-endpoint` (mailbox publish) and `POST <endpoint>/session/info-proof` (32-byte random challenge signed with the session/enclave key over `flop-session-info-v1` / `v2`), with **no public GET listing route** for signed `MinerEndpointAd` records. Direct remote fetching of `https://github.com/Tayadesu/flop-testnet-miners` was blocked by environment policy; public FLOP issues and the `joachimber/flop-testnet-miners` fork confirm `/live`, `/pick`, `/api/miners`, and `/api/session-offers` without a public GET endpoint-ad route.
 - Persists sanitized discovery evidence separately to `.malto-flops-discovery.json` (gitignored).
 
 ## Tests

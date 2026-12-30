@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readFile } from 'node:fs/promises';
 import { loadConfig } from './config.mjs';
 import { createGitHubClient } from './github/client.mjs';
 import { parseRepository, validatePullNumber, retrievePullRequest } from './github/pull-request.mjs';
@@ -114,9 +115,9 @@ function parseArgs(args) {
     if (arg === '--confirm') { options.confirm = true; continue; }
     if (arg === '--all') { options.allTasks = true; continue; }
     if (arg === '--authorize-live-once') { options.authorizeLiveOnce = true; continue; }
-    if (arg === '--repo' || arg === '--pr' || arg === '--provider' || arg === '--model' || arg === '--flop' || arg === '--offer-poll-attempts' || arg === '--offer-poll-interval-ms' || arg === '--miner-info' || arg === '--verify-miner' || arg === '--import-miner-ad' || arg === '--miner-evidence-import' || arg === '--miner-evidence-bundle-import' || arg === '--retry-minutes' || arg === '--task' || arg === '--category' || arg === '--validate-task' || arg === '--validate-category' || arg === '--difficulty' || arg === '--random' || arg === '--parallel' || arg === '--max-task-turns' || arg === '--max-task-tokens' || arg === '--session-budget-flop' || arg === '--per-task-budget-flop' || arg === '--task-timeout-ms') {
+    if (arg === '--repo' || arg === '--pr' || arg === '--provider' || arg === '--model' || arg === '--flop' || arg === '--offer-poll-attempts' || arg === '--offer-poll-interval-ms' || arg === '--operator-bundle' || arg === '--miner-info' || arg === '--verify-miner' || arg === '--import-miner-ad' || arg === '--miner-evidence-import' || arg === '--miner-evidence-bundle-import' || arg === '--retry-minutes' || arg === '--task' || arg === '--category' || arg === '--validate-task' || arg === '--validate-category' || arg === '--difficulty' || arg === '--random' || arg === '--parallel' || arg === '--max-task-turns' || arg === '--max-task-tokens' || arg === '--session-budget-flop' || arg === '--per-task-budget-flop' || arg === '--task-timeout-ms') {
       if (options[arg.slice(2)] !== undefined || !args[i + 1] || args[i + 1].startsWith('--')) throw new Error(`Missing or duplicate value for ${arg}.`);
-      const names = { 'offer-poll-attempts': 'offerPollAttempts', 'offer-poll-interval-ms': 'offerPollIntervalMs', 'miner-info': 'minerInfo', 'verify-miner': 'verifyMiner', 'import-miner-ad': 'importMinerAd', 'miner-evidence-import': 'minerEvidenceImport', 'miner-evidence-bundle-import': 'minerEvidenceBundleImport', 'retry-minutes': 'retryMinutes', 'task': 'taskIds', 'validate-task': 'validateTask', 'validate-category': 'validateCategory', 'session-budget-flop': 'sessionBudgetFlop', 'per-task-budget-flop': 'perTaskBudgetFlop', 'max-task-turns': 'maxTaskTurns', 'max-task-tokens': 'maxTaskTokens', 'task-timeout-ms': 'taskTimeoutMs' };
+      const names = { 'offer-poll-attempts': 'offerPollAttempts', 'offer-poll-interval-ms': 'offerPollIntervalMs', 'operator-bundle': 'operatorBundle', 'miner-info': 'minerInfo', 'verify-miner': 'verifyMiner', 'import-miner-ad': 'importMinerAd', 'miner-evidence-import': 'minerEvidenceImport', 'miner-evidence-bundle-import': 'minerEvidenceBundleImport', 'retry-minutes': 'retryMinutes', 'task': 'taskIds', 'validate-task': 'validateTask', 'validate-category': 'validateCategory', 'session-budget-flop': 'sessionBudgetFlop', 'per-task-budget-flop': 'perTaskBudgetFlop', 'max-task-turns': 'maxTaskTurns', 'max-task-tokens': 'maxTaskTokens', 'task-timeout-ms': 'taskTimeoutMs' };
       const name = names[arg.slice(2)] ?? arg.slice(2);
       if (name === 'taskIds') (options.taskIds ??= []).push(args[++i]);
       else options[name] = args[++i];
@@ -134,7 +135,7 @@ function parseArgs(args) {
   if (options.full && !options.discover) throw new Error('--full is only valid with --discover.');
   if (options.verified && !options.miners) throw new Error('--verified is only valid with --miners.');
   if (options.flop !== undefined && !options.minerDiscovery) throw new Error('--flop is only valid with --miner-discovery.');
-  if ((options.offerPollAttempts !== undefined || options.offerPollIntervalMs !== undefined) && !options.minerDiscovery) throw new Error('--offer-poll-attempts and --offer-poll-interval-ms are only valid with --miner-discovery.');
+  if ((options.offerPollAttempts !== undefined || options.offerPollIntervalMs !== undefined || options.operatorBundle !== undefined) && !options.minerDiscovery) throw new Error('--offer-poll-attempts, --offer-poll-interval-ms, and --operator-bundle are only valid with --miner-discovery.');
   if (options.retryMinutes !== undefined && !options.faucetRequest && !options.faucetWatch) throw new Error('--retry-minutes is only valid with --faucet-request or --faucet-watch.');
   if (options.confirm && !options.faucetLockRecover) throw new Error('--confirm is only valid with --faucet-lock-recover.');
   if (options.faucetLockRecover && !options.confirm) throw new Error('--faucet-lock-recover requires explicit --confirm acknowledgement.');
@@ -203,7 +204,7 @@ try {
   const config = loadConfig();
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
-      console.log('Malto Flops\n\nReview: npm start -- --repo owner/repository --pr 123 --provider local|openai|flop [--json]\nConnectivity diagnostics: npm start -- --connectivity [--json]\nFLOP report: npm start -- --report [--json]\nDiscover miners: npm start -- --discover [--model model-id] [--full] [--diagnostics] [--json]\nDynamic miner discovery (read-only): npm start -- --miner-discovery [--model qwen/qwen3-14b] [--flop 3] [--offer-poll-attempts 3] [--offer-poll-interval-ms 250] [--json]\nDynamic live miner list (read-only): npm start -- --miner-live-list [--json]\nList models: npm start -- --models [--json]\nList registry: npm start -- --miners [--verified] [--json]\nMiner details: npm start -- --miner-info SS58_ADDRESS [--json]\nMiner node status (read-only): npm start -- --miner-status [--json]\nMiner worker status (dry-run): npm start -- --miner-worker-status [--json]\nMiner worker start (dry-run): npm start -- --miner-worker-start [--json]\nMiner worker stop (dry-run): npm start -- --miner-worker-stop [--json]\nImport signed miner ad: npm start -- --import-miner-ad FILE [--json]\nReverify miner: npm start -- --verify-miner SS58_ADDRESS [--json]\nList 50 workloads: npm start -- --tasks [--json]\nPlan only: npm start -- --workload-plan --task MF-001|--category math|--difficulty hard|--random 5|--all --session-budget-flop N --per-task-budget-flop N [--parallel 2] [--json]\nValidator coverage: npm start -- --validator-coverage [--json]\nRevalidate saved output: npm start -- --validate-results [--json]\nRevalidate task/category/all saved output: npm start -- --validate-task MF-001|--validate-category math|--validate-all [--json]\nVoucher runtime metadata diagnostics: npm start -- --voucher-status [--json]\nWorkload report: npm start -- --workload-report [--json]\nReconcile ledger: npm start -- --reconcile [--json]\nRead-only FLOP preflight: npm start -- --preflight [--json]\nWallet status (read-only): npm start -- --wallet-status [--json]\nFaucet status (read-only): npm start -- --faucet-status [--json]\nFaucet report (read-only): npm start -- --faucet-report [--json]\nFaucet lock status (read-only): npm start -- --faucet-lock-status [--json]\nFaucet lock recover (stale/corrupt only): npm start -- --faucet-lock-recover --confirm [--json]\nFaucet request (explicit single claim): npm start -- --faucet-request [--retry-minutes N] [--json]\nFaucet watch (foreground retry loop): npm start -- --faucet-watch [--retry-minutes N] [--json]');
+      console.log('Malto Flops\n\nReview: npm start -- --repo owner/repository --pr 123 --provider local|openai|flop [--json]\nConnectivity diagnostics: npm start -- --connectivity [--json]\nFLOP report: npm start -- --report [--json]\nDiscover miners: npm start -- --discover [--model model-id] [--full] [--diagnostics] [--json]\nDynamic miner discovery (read-only): npm start -- --miner-discovery [--model qwen/qwen3-14b] [--flop 3] [--offer-poll-attempts 3] [--offer-poll-interval-ms 250] [--operator-bundle FILE] [--json]\nDynamic live miner list (read-only): npm start -- --miner-live-list [--json]\nList models: npm start -- --models [--json]\nList registry: npm start -- --miners [--verified] [--json]\nMiner details: npm start -- --miner-info SS58_ADDRESS [--json]\nMiner node status (read-only): npm start -- --miner-status [--json]\nMiner worker status (dry-run): npm start -- --miner-worker-status [--json]\nMiner worker start (dry-run): npm start -- --miner-worker-start [--json]\nMiner worker stop (dry-run): npm start -- --miner-worker-stop [--json]\nImport signed miner ad: npm start -- --import-miner-ad FILE [--json]\nReverify miner: npm start -- --verify-miner SS58_ADDRESS [--json]\nList 50 workloads: npm start -- --tasks [--json]\nPlan only: npm start -- --workload-plan --task MF-001|--category math|--difficulty hard|--random 5|--all --session-budget-flop N --per-task-budget-flop N [--parallel 2] [--json]\nValidator coverage: npm start -- --validator-coverage [--json]\nRevalidate saved output: npm start -- --validate-results [--json]\nRevalidate task/category/all saved output: npm start -- --validate-task MF-001|--validate-category math|--validate-all [--json]\nVoucher runtime metadata diagnostics: npm start -- --voucher-status [--json]\nWorkload report: npm start -- --workload-report [--json]\nReconcile ledger: npm start -- --reconcile [--json]\nRead-only FLOP preflight: npm start -- --preflight [--json]\nWallet status (read-only): npm start -- --wallet-status [--json]\nFaucet status (read-only): npm start -- --faucet-status [--json]\nFaucet report (read-only): npm start -- --faucet-report [--json]\nFaucet lock status (read-only): npm start -- --faucet-lock-status [--json]\nFaucet lock recover (stale/corrupt only): npm start -- --faucet-lock-recover --confirm [--json]\nFaucet request (explicit single claim): npm start -- --faucet-request [--retry-minutes N] [--json]\nFaucet watch (foreground retry loop): npm start -- --faucet-watch [--retry-minutes N] [--json]');
   } else if (options.walletStatus) {
     let faucetWalletAddress = null;
     try {
@@ -464,13 +465,22 @@ try {
     const requestedFlop = options.flop !== undefined ? Number(options.flop) : 3;
     const offerPollMaxAttempts = options.offerPollAttempts !== undefined ? Number(options.offerPollAttempts) : undefined;
     const offerPollIntervalMs = options.offerPollIntervalMs !== undefined ? Number(options.offerPollIntervalMs) : undefined;
+    let operatorBundle = null;
+    if (options.operatorBundle) {
+      let rawBundle;
+      try { rawBundle = await readFile(options.operatorBundle, 'utf8'); }
+      catch { throw new Error('Operator bundle file is unreadable.'); }
+      try { operatorBundle = JSON.parse(rawBundle); }
+      catch { throw new Error('Operator bundle file is not valid JSON.'); }
+    }
     const [dynamicResult, flopmeshRes, frcrRes] = await Promise.all([
       runDynamicMinerDiscovery({
         model: requestedModel,
         flop: requestedFlop,
         genesisHashHex: config.flopGenesisHash || undefined,
         ...(offerPollMaxAttempts !== undefined ? { offerPollMaxAttempts } : {}),
-        ...(offerPollIntervalMs !== undefined ? { offerPollIntervalMs } : {})
+        ...(offerPollIntervalMs !== undefined ? { offerPollIntervalMs } : {}),
+        ...(operatorBundle !== null ? { operatorBundle } : {})
       }),
       fetchFlopMeshDirectory().catch(err => ({ ok: false, candidates: [], error: String(err?.message || 'FLOPMesh unreachable') })),
       fetchFrcrDirectory().catch(err => ({ ok: false, candidates: [], error: String(err?.message || 'FRCR unreachable') }))

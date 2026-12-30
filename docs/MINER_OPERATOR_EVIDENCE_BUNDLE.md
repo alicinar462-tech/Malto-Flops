@@ -58,6 +58,9 @@ A bundle is accepted into the Evidence Store only if **all** of the following ho
 
 ```powershell
 npm start -- --miner-evidence-bundle-import <path-to-bundle.json> --json
+npm start -- --miner-discovery --model qwen/qwen3-14b --flop 3 --operator-bundle <path-to-bundle.json> --json
 npm start -- --miner-operator-status --json
 npm start -- --miner-preflight --json
 ```
+
+> **Session proof note:** Live session proof retrieval (`POST <endpoint>/session/info-proof` in `@flop-labs/sdk@0.19.0`) requires a `POST` exchange with a fresh 32-byte random challenge and is therefore **disabled** during read-only discovery (`GET` only). Operators must supply verified `sessionProof` metadata in the bundle (never secrets or private keys).

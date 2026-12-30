@@ -118,7 +118,10 @@ Retry ve güvenlik davranışları:
 
 ```powershell
 # Dinamik miner seçimi, canlı liste, sınırlı imzalı offer polling, escrow kontrolü ve 8 aşamalı uygunluk raporu (salt-okunur)
-npm start -- --miner-discovery --model qwen/qwen3-14b --flop 3 --offer-poll-attempts 3 --offer-poll-interval-ms 250 --json
+npm start -- --miner-discovery --model qwen/qwen3-14b --flop 3 --offer-poll-attempts 3 --offer-poll-interval-ms 250 [--operator-bundle path/to/bundle.json] --json
+
+# Çevrimdışı operatör kanıt paketi içe aktarma (mock/template/sır/geçersiz imzada fail-closed)
+npm start -- --miner-evidence-bundle-import path/to/bundle.json --json
 
 # Canlı miner listesi (salt-okunur)
 npm start -- --miner-live-list --json
@@ -132,5 +135,6 @@ Güvenlik garantileri ve polling davranışı:
 - İstenen escrow tutarını `/pick` `min_escrow_flop` ve imzalı offer minimumu ile karşılaştırır; harcamayı sessizce yükseltmez.
 - `@flop-labs/sdk@0.19.0` (`computeChannel.sessionOfferMessage`, `computeChannel.verify`, `computeChannel.sameSessionAccount`) ile imza doğrular; geçersiz imza, süresi dolmuş veya ileri tarihli offer, kimlik/endpoint/model/`modelHash` uyuşmazlığı (eksik `modelHash` dahil) ve yetersiz escrow durumlarını reddeder.
 - Her aday için 8 aşamalı uygunluk raporu üretir: (1) Miner discovered, (2) Miner advertised, (3) Signed session offer found, (4) Signed session offer verified, (5) Signed endpoint advertisement found, (6) Signed endpoint advertisement verified, (7) Session proof verified, (8) Final eligibility. İmzasız metadata **asla** `eligible: true` üretmez.
-- **MinerEndpointAd edinim durumu (Stage AJ)**: Kurulu `@flop-labs/sdk@0.19.0` (`dist/miner-admission.js`, `dist/miner-admission.d.ts`) incelemesi `POST /miner-endpoint` (mailbox yayını) ve `POST <endpoint>/session/info-proof` (oturum kanıtı challenge) rotalarını belgeler; imzalı `MinerEndpointAd` kayıtları için **public GET listeleme rotası yoktur**. Ayrıca `verifyMinerEndpointAd`, `minerEndpointMessage` ve `modelIdentityHash` üst düzey paketten veya `computeChannel` üzerinden re-export edilmediğinden yerel doğrulama `src/flop/endpoint-proof.mjs` ile yapılır. Operatörün 7 alanlı imzalı `MinerEndpointAd` JSON kaydını (`account_id`, `genesis_hash`, `enclave_key`, `endpoint`, `model_identity_hash`, `issued_at_ms`, `signature`) sağlaması gerekir. `https://github.com/Tayadesu/flop-testnet-miners` deposuna doğrudan uzaktan erişim bu ortamın politikası nedeniyle engellendiğinden o depodan belgelenmemiş rota varsayılmamıştır.
+- **Çevrimdışı operatör kanıt alımı (Stage AK)**: `--operator-bundle FILE`, operatörün sağladığı v1 JSON paketini seçilen adaya karşı doğrular (`genesisHash`, `miner`, `endpoint`, `enclaveKey`, 7 alanlı `MinerEndpointAd` `sr25519` imzası ve 5 dakikalık tazelik penceresi, `modelRegistry`, `offer`, `sessionProof`). Şablon (`isTemplate: true`), mock (`isMock: true`), sır alanı içeren, bayat, ileri tarihli veya uyuşmayan paketler reddedilir ve **asla** `eligible: true` üretmez.
+- **MinerEndpointAd edinimi ve session proof durumu (Stages AJ–AK)**: Kurulu `@flop-labs/sdk@0.19.0` (`dist/miner-admission.js`, `dist/miner-admission.d.ts`) incelemesi `POST /miner-endpoint` (mailbox yayını) ve `POST <endpoint>/session/info-proof` (oturum/enclave anahtarıyla `flop-session-info-v1`/`v2` imzalı 32 baytlık challenge) rotalarını belgeler; imzalı `MinerEndpointAd` kayıtları için **public GET listeleme rotası yoktur**. `https://github.com/Tayadesu/flop-testnet-miners` deposuna doğrudan uzaktan erişim ortam politikası nedeniyle engellenmiştir; resmî FLOP issue kayıtları ve `joachimber/flop-testnet-miners` fork'u `/live`, `/pick`, `/api/miners` ve `/api/session-offers` uçlarını public GET endpoint-ad rotası olmaksızın doğrular.
 - Temizlenmiş keşif kanıtlarını `.malto-flops-discovery.json` dosyasına (`.gitignore` içinde, faucet state'ten ayrı) atomik olarak kaydeder.

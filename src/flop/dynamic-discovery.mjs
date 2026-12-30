@@ -8,6 +8,7 @@ import {
   isPrivateOrReservedHost,
   validateSafeDirectoryEndpoint
 } from './directory-providers/index.mjs';
+import { validateEvidenceBundle } from './miner-evidence-bundle.mjs';
 
 export const DEFAULT_DYNAMIC_DISCOVERY_BASE_URL = 'https://live.138-201-203-184.sslip.io';
 export const DEFAULT_DISCOVERY_STATE_PATH = '.malto-flops-discovery.json';
@@ -762,6 +763,7 @@ export async function runDynamicMinerDiscovery({
   persistPath = DEFAULT_DISCOVERY_STATE_PATH,
   persist = true,
   sdk = null,
+  operatorBundle = null,
   endpointAdVerified = false,
   endpointAdFound = false,
   endpointAdReason = null,
@@ -828,9 +830,61 @@ export async function runDynamicMinerDiscovery({
   let offerVerified = false;
   let offerFailureReason = null;
   let eligibilityReport = null;
+  let effEndpointAdFound = Boolean(endpointAdFound);
+  let effEndpointAdVerified = Boolean(endpointAdVerified);
+  let effEndpointAdReason = endpointAdReason || null;
+  let effSessionProofVerified = Boolean(sessionProofVerified);
+  let effSessionProofReason = sessionProofReason || null;
+  let operatorEvidenceIntake = {
+    provided: false,
+    ok: false,
+    status: 'not_provided',
+    isMock: false,
+    bundleHash: null,
+    checks: {},
+    reasons: []
+  };
 
   if (pickRes?.ok && pickRes.pick) {
     const pick = pickRes.pick;
+    if (operatorBundle !== null && operatorBundle !== undefined) {
+      const bundleValidation = validateEvidenceBundle(operatorBundle, {
+        expectedGenesisHash: genesisHashHex,
+        expectedMiner: pick.miner,
+        expectedEndpoint: pick.endpoint,
+        nowMs,
+        maxAgeMs,
+        allowMock: false
+      });
+      operatorEvidenceIntake = {
+        provided: true,
+        ok: bundleValidation.ok,
+        status: bundleValidation.status,
+        isMock: bundleValidation.isMock,
+        bundleHash: bundleValidation.bundleHash,
+        checks: bundleValidation.checks,
+        reasons: bundleValidation.reasons
+      };
+      const nonMockReal = bundleValidation.isMock !== true && bundleValidation.checks?.templateGuard === 'passed';
+      const adPassed = nonMockReal && bundleValidation.checks?.endpointAd === 'passed' && bundleValidation.checks?.genesisHash === 'passed' && bundleValidation.checks?.minerAccount === 'passed' && bundleValidation.checks?.endpoint === 'passed' && bundleValidation.checks?.enclaveKey === 'passed';
+      const adPresent = isPlainObject(operatorBundle) && isPlainObject(operatorBundle.endpointAd);
+      effEndpointAdFound = adPresent && nonMockReal;
+      effEndpointAdVerified = adPassed;
+      effEndpointAdReason = adPassed
+        ? null
+        : (bundleValidation.reasons.join(' ') || 'Operator evidence bundle failed MinerEndpointAd verification.');
+      const spPassed = nonMockReal && bundleValidation.ok === true && bundleValidation.checks?.sessionProof === 'passed';
+      effSessionProofVerified = spPassed;
+      effSessionProofReason = spPassed
+        ? null
+        : (bundleValidation.reasons.join(' ') || 'Operator evidence bundle failed session proof verification.');
+      verification.endpointAdFound = effEndpointAdFound;
+      verification.endpointAdVerified = effEndpointAdVerified;
+      verification.sessionProofVerified = effSessionProofVerified;
+      if (!bundleValidation.ok) {
+        verification.reasons.push(...bundleValidation.reasons);
+      }
+    }
     const indexEntry = indexRes?.miners?.find(m => m && m.miner === pick.miner && m.model === pick.model) || null;
     const liveEntry = liveRes?.miners?.find(m => m && m.miner === pick.miner && m.model === pick.model) || null;
 
@@ -941,21 +995,21 @@ export async function runDynamicMinerDiscovery({
           escrowCheck.sufficient = safeFlop >= escrowCheck.requiredMinEscrowFlop;
         }
         const escrowOk = escrowCheck.sufficient !== false && verifiedOffer.escrowSufficient !== false;
-        const eligible = escrowOk && freshOk && Boolean(liveEntry || !liveRes) && Boolean(endpointAdFound && endpointAdVerified) && Boolean(sessionProofVerified);
-        verification.verified = Boolean(offerVerified && endpointAdVerified && sessionProofVerified);
+        const eligible = escrowOk && freshOk && Boolean(liveEntry || !liveRes) && Boolean(effEndpointAdFound && effEndpointAdVerified) && Boolean(effSessionProofVerified);
+        verification.verified = Boolean(offerVerified && effEndpointAdVerified && effSessionProofVerified);
         verification.eligible = eligible;
         verification.status = eligible
           ? 'verified_eligible'
-          : (!endpointAdFound || !endpointAdVerified
+          : (!effEndpointAdFound || !effEndpointAdVerified
             ? 'missing_endpoint_ad'
-            : (!sessionProofVerified ? 'missing_session_proof' : 'verified_blocked'));
+            : (!effSessionProofVerified ? 'missing_session_proof' : 'verified_blocked'));
         selectedCandidate.trusted = eligible;
         selectedCandidate.eligible = eligible;
-        if (!endpointAdFound || !endpointAdVerified) {
-          verification.reasons.push(endpointAdReason || 'No verified signed MinerEndpointAd; unsigned discovery metadata cannot establish eligibility.');
+        if (!effEndpointAdFound || !effEndpointAdVerified) {
+          verification.reasons.push(effEndpointAdReason || 'No verified signed MinerEndpointAd; unsigned discovery metadata cannot establish eligibility.');
         }
-        if (!sessionProofVerified) {
-          verification.reasons.push(sessionProofReason || 'No verified session proof (POST /session/info-proof is not executed in read-only GET mode).');
+        if (!effSessionProofVerified) {
+          verification.reasons.push(effSessionProofReason || 'No verified session proof (POST /session/info-proof is not executed in read-only GET mode).');
         }
       } else {
         verification.status = 'verification_failed';
@@ -974,12 +1028,12 @@ export async function runDynamicMinerDiscovery({
       signedSessionOfferFoundReason: offerFailureReason,
       signedSessionOfferVerified: offerVerified,
       signedSessionOfferVerifiedReason: offerVerified ? null : offerFailureReason,
-      signedEndpointAdFound: Boolean(endpointAdFound),
-      signedEndpointAdFoundReason: endpointAdFound ? null : (endpointAdReason || undefined),
-      signedEndpointAdVerified: Boolean(endpointAdVerified),
-      signedEndpointAdVerifiedReason: endpointAdVerified ? null : (endpointAdReason || undefined),
-      sessionProofVerified: Boolean(sessionProofVerified),
-      sessionProofVerifiedReason: sessionProofVerified ? null : (sessionProofReason || undefined),
+      signedEndpointAdFound: Boolean(effEndpointAdFound),
+      signedEndpointAdFoundReason: effEndpointAdFound ? null : (effEndpointAdReason || undefined),
+      signedEndpointAdVerified: Boolean(effEndpointAdVerified),
+      signedEndpointAdVerifiedReason: effEndpointAdVerified ? null : (effEndpointAdReason || undefined),
+      sessionProofVerified: Boolean(effSessionProofVerified),
+      sessionProofVerifiedReason: effSessionProofVerified ? null : (effSessionProofReason || undefined),
       escrowOk: escrowCheck.sufficient !== false,
       escrowReason: escrowCheck.sufficient === false ? escrowCheck.note : null,
       freshnessOk: freshOk,
@@ -1076,6 +1130,7 @@ export async function runDynamicMinerDiscovery({
     selectedCandidate,
     escrowCheck,
     verification,
+    operatorEvidenceIntake,
     eligibilityReport,
     candidates: candidateEligibilityReports,
     errors,
