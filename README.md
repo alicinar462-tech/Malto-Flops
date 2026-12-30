@@ -175,24 +175,27 @@ Retry & safety behavior:
 - **Unknown / pending claims**: Never replace a `pending` or `unknown` claim with a new nonce. Already-finalized claims are never resubmitted.
 - **Lock controls**: `--faucet-lock-status` is strictly read-only. `--faucet-lock-recover --confirm` refuses active PIDs (`FAUCET_LOCK_ACTIVE`), revalidates the lock immediately before deletion (`FAUCET_LOCK_CHANGED` if modified), provides no force override, never sends a `POST`, and keeps unresolved `requestOutcome: "unknown"` and `currentNonce` intact.
 
-## Dynamic Miner Discovery & Signed Offer Integration (Stage AH)
+## Dynamic Miner Discovery, Offer Polling & Granular Eligibility (Stages AH–AJ)
 
 Read-only dynamic discovery for active FLOP Testnet miners (excluding offline `m16`) using configurable discovery endpoints (`/pick`, `/live`, `/api/session-offers`, `/api/miners`):
 
 ```powershell
-# Dynamic miner selection, live check, escrow check, and signed offer verification (read-only)
-npm start -- --miner-discovery --model qwen/qwen3-14b --flop 3 --json
+# Dynamic miner selection, live check, bounded signed-offer polling, escrow check, and 8-stage eligibility report (read-only)
+npm start -- --miner-discovery --model qwen/qwen3-14b --flop 3 --offer-poll-attempts 3 --offer-poll-interval-ms 250 --json
 
 # Live miner list sorted least loaded first (read-only)
 npm start -- --miner-live-list --json
 ```
 
-Safety guarantees:
-- Reuses HTTPS-only, SSRF, and `redirect: 'error'` protections from `src/flop/directory-providers/index.mjs`.
+Safety guarantees & polling behavior:
+- Reuses HTTPS-only, SSRF, and `redirect: 'error'` protections from `src/flop/directory-providers/index.mjs`. Only read-only `GET` requests are issued; invalid/SSRF URLs fail fast without retrying.
+- `pollDynamicSessionOffers` polls `/api/session-offers` with configurable `--offer-poll-attempts` (1–10, default `3`), `--offer-poll-interval-ms` (0–30000, default `250`), and strict request timeouts, stopping early as soon as sufficient offer evidence is returned and handling transient empty feeds, HTTP errors, timeouts, and malformed JSON safely.
 - Strips executable `command` / `docker_command` / `shell` / `exec` / `cli` fields from API responses and never executes them.
-- Excludes offline miner `m16` from active selection.
+- Excludes offline miner `m16` from active selection and candidate eligibility reports.
 - Compares requested escrow against `/pick` `min_escrow_flop` and signed offer minimums without silently increasing spending.
-- Verifies signed offers using `@flop-labs/sdk@0.19.0` (`computeChannel.sessionOfferMessage`, `computeChannel.verify`, `computeChannel.sameSessionAccount`) and fails closed when `/api/session-offers` is empty, stale, mismatched, or expired.
+- Verifies signed offers using `@flop-labs/sdk@0.19.0` (`computeChannel.sessionOfferMessage`, `computeChannel.verify`, `computeChannel.sameSessionAccount`) and rejects invalid signatures, expired or future-dated offers, identity/endpoint/model/`modelHash` mismatches (including missing `modelHash` when expected), and insufficient escrow.
+- Reports 8 granular eligibility stages per candidate: (1) Miner discovered, (2) Miner advertised, (3) Signed session offer found, (4) Signed session offer verified, (5) Signed endpoint advertisement found, (6) Signed endpoint advertisement verified, (7) Session proof verified, and (8) Final eligibility. Unsigned metadata never results in `eligible: true`.
+- **MinerEndpointAd acquisition status (Stage AJ)**: Inspecting installed `@flop-labs/sdk@0.19.0` (`dist/miner-admission.js`, `dist/miner-admission.d.ts`) confirms `POST /miner-endpoint` (mailbox publish) and `POST <endpoint>/session/info-proof` (session proof challenge), with **no public GET listing route** for signed `MinerEndpointAd` records. Furthermore, `verifyMinerEndpointAd`, `minerEndpointMessage`, and `modelIdentityHash` are not re-exported from the top-level package or `computeChannel`, so local verification uses `src/flop/endpoint-proof.mjs`. Operators must supply the signed 7-field `MinerEndpointAd` JSON record (`account_id`, `genesis_hash`, `enclave_key`, `endpoint`, `model_identity_hash`, `issued_at_ms`, `signature`). Direct remote fetching of `https://github.com/Tayadesu/flop-testnet-miners` was blocked by environment policy during this audit, so no undocumented routes from that repository are assumed.
 - Persists sanitized discovery evidence separately to `.malto-flops-discovery.json` (gitignored).
 
 ## Tests

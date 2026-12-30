@@ -13,6 +13,10 @@ export const DEFAULT_DYNAMIC_DISCOVERY_BASE_URL = 'https://live.138-201-203-184.
 export const DEFAULT_DISCOVERY_STATE_PATH = '.malto-flops-discovery.json';
 export const DEFAULT_MAX_EVIDENCE_AGE_MS = 300_000; // 5 minutes
 export const DEFAULT_FUTURE_SKEW_MS = 30_000; // 30 seconds
+export const DEFAULT_OFFER_POLL_MAX_ATTEMPTS = 3;
+export const DEFAULT_OFFER_POLL_INTERVAL_MS = 250;
+export const MAX_OFFER_POLL_ATTEMPTS = 10;
+export const MAX_OFFER_POLL_INTERVAL_MS = 30_000;
 export const OFFLINE_EXCLUDED_MINERS = Object.freeze(['m16']);
 export const TESTNET_GENESIS_HASH_HEX = '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800';
 
@@ -359,6 +363,107 @@ export async function fetchDynamicSessionOffers({
   };
 }
 
+export function validateOfferPollOptions({
+  maxAttempts = DEFAULT_OFFER_POLL_MAX_ATTEMPTS,
+  intervalMs = DEFAULT_OFFER_POLL_INTERVAL_MS,
+  timeoutMs = 10_000
+} = {}) {
+  const attempts = Number(maxAttempts);
+  if (!Number.isInteger(attempts) || attempts < 1 || attempts > MAX_OFFER_POLL_ATTEMPTS) {
+    throw new Error(`Invalid offer poll maxAttempts "${String(maxAttempts)}". Must be an integer between 1 and ${MAX_OFFER_POLL_ATTEMPTS}.`);
+  }
+  const interval = Number(intervalMs);
+  if (!Number.isInteger(interval) || interval < 0 || interval > MAX_OFFER_POLL_INTERVAL_MS) {
+    throw new Error(`Invalid offer poll intervalMs "${String(intervalMs)}". Must be an integer between 0 and ${MAX_OFFER_POLL_INTERVAL_MS}.`);
+  }
+  const timeout = Number(timeoutMs);
+  if (!Number.isFinite(timeout) || timeout < 1 || timeout > 60_000) {
+    throw new Error(`Invalid offer poll timeoutMs "${String(timeoutMs)}". Must be between 1 and 60000 ms.`);
+  }
+  return { maxAttempts: attempts, intervalMs: interval, timeoutMs: Math.trunc(timeout) };
+}
+
+const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * Bounded, read-only GET polling of /api/session-offers.
+ * Stops early as soon as sufficient offer evidence is returned or maxAttempts is exhausted.
+ * Never sends POST requests; preserves HTTPS-only, SSRF, and redirect: 'error' protections.
+ */
+export async function pollDynamicSessionOffers({
+  baseUrl = DEFAULT_DYNAMIC_DISCOVERY_BASE_URL,
+  fetchImpl = fetch,
+  timeoutMs = 10_000,
+  maxAttempts = DEFAULT_OFFER_POLL_MAX_ATTEMPTS,
+  intervalMs = DEFAULT_OFFER_POLL_INTERVAL_MS,
+  sleepImpl = defaultSleep,
+  isSufficient = res => res.count > 0,
+  nowFn = () => Date.now()
+} = {}) {
+  const validated = validateOfferPollOptions({ maxAttempts, intervalMs, timeoutMs });
+  const url = buildDynamicUrl(baseUrl, '/api/session-offers');
+  const attemptHistory = [];
+  let lastValid = null;
+  let lastError = null;
+  let stoppedReason = 'exhausted_empty';
+
+  for (let attempt = 1; attempt <= validated.maxAttempts; attempt += 1) {
+    const timestamp = new Date(nowFn()).toISOString();
+    try {
+      const res = await fetchDynamicSessionOffers({
+        baseUrl,
+        fetchImpl,
+        timeoutMs: validated.timeoutMs
+      });
+      lastValid = res;
+      attemptHistory.push({
+        attempt,
+        ok: true,
+        count: res.count,
+        error: null,
+        timestamp
+      });
+      if (isSufficient(res)) {
+        stoppedReason = 'sufficient_evidence';
+        break;
+      }
+      stoppedReason = 'exhausted_empty';
+    } catch (error) {
+      const message = String(error?.message || 'Unknown offer polling error').slice(0, 240);
+      lastError = message;
+      attemptHistory.push({
+        attempt,
+        ok: false,
+        count: 0,
+        error: message,
+        timestamp
+      });
+      if (/SSRF|Invalid discovery base URL|must use HTTPS|embedded credentials/i.test(message)) {
+        stoppedReason = 'invalid_url';
+        break;
+      }
+      stoppedReason = lastValid ? 'exhausted_empty' : 'exhausted_errors';
+    }
+
+    if (attempt < validated.maxAttempts && validated.intervalMs > 0) {
+      await sleepImpl(validated.intervalMs);
+    }
+  }
+
+  return {
+    ok: Boolean(lastValid),
+    sourceUrl: url,
+    attempts: attemptHistory.length,
+    maxAttempts: validated.maxAttempts,
+    intervalMs: validated.intervalMs,
+    stoppedReason,
+    count: lastValid?.count ?? 0,
+    offers: lastValid?.offers ?? [],
+    attemptHistory,
+    error: lastValid ? null : lastError
+  };
+}
+
 export async function fetchDynamicMinerIndex({
   baseUrl = DEFAULT_DYNAMIC_DISCOVERY_BASE_URL,
   fetchImpl = fetch,
@@ -469,10 +574,15 @@ export async function verifyDynamicOfferAndAd({
   }
   if (expectedModelHash) {
     const expectedHash = String(expectedModelHash).toLowerCase();
-    for (const candidateHash of [offer.modelHash, offerEntry.modelHash]) {
-      if (candidateHash && String(candidateHash).toLowerCase() !== expectedHash) {
-        reasons.push('Offer modelHash does not match miner index modelHash.');
-        break;
+    const candidateHashes = [offer.modelHash, offerEntry.modelHash].filter(Boolean);
+    if (candidateHashes.length === 0) {
+      reasons.push('Offer modelHash is missing; cannot verify against expected modelHash.');
+    } else {
+      for (const candidateHash of candidateHashes) {
+        if (String(candidateHash).toLowerCase() !== expectedHash) {
+          reasons.push('Offer modelHash does not match miner index modelHash.');
+          break;
+        }
       }
     }
   }
@@ -579,6 +689,64 @@ export async function saveDiscoveryEvidenceAtomic(evidence, filePath = DEFAULT_D
   return resolved;
 }
 
+export function buildEligibilityReport({
+  minerDiscovered = false,
+  minerDiscoveredReason = null,
+  minerAdvertised = false,
+  minerAdvertisedReason = null,
+  signedSessionOfferFound = false,
+  signedSessionOfferFoundReason = null,
+  signedSessionOfferVerified = false,
+  signedSessionOfferVerifiedReason = null,
+  signedEndpointAdFound = false,
+  signedEndpointAdFoundReason = 'No official public GET route returns signed MinerEndpointAd records (mailbox publish is POST /miner-endpoint). Supply a signed MinerEndpointAd from the miner operator.',
+  signedEndpointAdVerified = false,
+  signedEndpointAdVerifiedReason = 'Cannot verify MinerEndpointAd because no signed endpoint advertisement was provided.',
+  sessionProofVerified = false,
+  sessionProofVerifiedReason = 'Session proof requires POST <endpoint>/session/info-proof and is not executed in read-only GET discovery mode.',
+  escrowOk = true,
+  escrowReason = null,
+  freshnessOk = true,
+  freshnessReason = null
+} = {}) {
+  const mk = (stage, key, label, passed, reason, { missing = false } = {}) => ({
+    stage,
+    key,
+    label,
+    passed: Boolean(passed),
+    status: passed ? 'passed' : (missing ? 'missing' : 'failed'),
+    reason: passed ? null : (reason || `${label} check did not pass.`)
+  });
+
+  const stage1 = mk(1, 'miner_discovered', 'Miner discovered', minerDiscovered, minerDiscoveredReason || 'Miner was not found in /pick, /live, or /api/miners.', { missing: !minerDiscovered });
+  const stage2 = mk(2, 'miner_advertised', 'Miner advertised', minerAdvertised, minerAdvertisedReason || 'Miner is not present in the fresh, safe /live advertisement list.', { missing: !minerAdvertised && minerDiscovered });
+  const stage3 = mk(3, 'signed_session_offer_found', 'Signed session offer found', signedSessionOfferFound, signedSessionOfferFoundReason || 'No signed SessionOffer matching this miner was returned by /api/session-offers.', { missing: !signedSessionOfferFound });
+  const stage4 = mk(4, 'signed_session_offer_verified', 'Signed session offer verified', signedSessionOfferVerified, signedSessionOfferVerifiedReason || (signedSessionOfferFound ? 'Signed SessionOffer failed cryptographic or policy verification.' : 'No signed SessionOffer available to verify.'), { missing: !signedSessionOfferFound });
+  const stage5 = mk(5, 'signed_endpoint_ad_found', 'Signed endpoint advertisement found', signedEndpointAdFound, signedEndpointAdFoundReason, { missing: !signedEndpointAdFound });
+  const stage6 = mk(6, 'signed_endpoint_ad_verified', 'Signed endpoint advertisement verified', signedEndpointAdVerified, signedEndpointAdVerifiedReason, { missing: !signedEndpointAdFound });
+  const stage7 = mk(7, 'session_proof_verified', 'Session proof verified', sessionProofVerified, sessionProofVerifiedReason, { missing: !sessionProofVerified });
+
+  const allStagesPass = stage1.passed && stage2.passed && stage3.passed && stage4.passed && stage5.passed && stage6.passed && stage7.passed;
+  const finalPassed = allStagesPass && escrowOk && freshnessOk;
+  const finalReasons = [];
+  if (!allStagesPass) {
+    finalReasons.push('One or more required cryptographic verification stages did not pass.');
+  }
+  if (!escrowOk && escrowReason) finalReasons.push(escrowReason);
+  if (!freshnessOk && freshnessReason) finalReasons.push(freshnessReason);
+
+  const stage8 = mk(8, 'final_eligibility', 'Final eligibility', finalPassed, finalReasons.join(' ') || null, { missing: !finalPassed && !finalReasons.length });
+  const stages = [stage1, stage2, stage3, stage4, stage5, stage6, stage7, stage8];
+
+  return Object.freeze({
+    eligible: finalPassed,
+    stages,
+    passedChecks: stages.filter(s => s.status === 'passed').map(s => s.label),
+    failedChecks: stages.filter(s => s.status === 'failed').map(s => `${s.label}: ${s.reason}`),
+    missingEvidence: stages.filter(s => s.status === 'missing').map(s => `${s.label}: ${s.reason}`)
+  });
+}
+
 export async function runDynamicMinerDiscovery({
   baseUrl = DEFAULT_DYNAMIC_DISCOVERY_BASE_URL,
   model = 'qwen/qwen3-14b',
@@ -586,11 +754,19 @@ export async function runDynamicMinerDiscovery({
   genesisHashHex = TESTNET_GENESIS_HASH_HEX,
   fetchImpl = fetch,
   timeoutMs = 10_000,
+  offerPollMaxAttempts = DEFAULT_OFFER_POLL_MAX_ATTEMPTS,
+  offerPollIntervalMs = DEFAULT_OFFER_POLL_INTERVAL_MS,
+  sleepImpl = defaultSleep,
   nowMs = Date.now(),
   maxAgeMs = DEFAULT_MAX_EVIDENCE_AGE_MS,
   persistPath = DEFAULT_DISCOVERY_STATE_PATH,
   persist = true,
-  sdk = null
+  sdk = null,
+  endpointAdVerified = false,
+  endpointAdFound = false,
+  endpointAdReason = null,
+  sessionProofVerified = false,
+  sessionProofReason = null
 } = {}) {
   const safeBaseUrl = validateDiscoveryBaseUrl(baseUrl);
   const safeModel = validateModelId(model);
@@ -600,7 +776,14 @@ export async function runDynamicMinerDiscovery({
   const [pickOutcome, liveOutcome, offersOutcome, indexOutcome] = await Promise.allSettled([
     fetchDynamicPick({ baseUrl: safeBaseUrl, model: safeModel, flop: safeFlop, fetchImpl, timeoutMs }),
     fetchDynamicLiveList({ baseUrl: safeBaseUrl, fetchImpl, timeoutMs, nowMs, maxAgeMs }),
-    fetchDynamicSessionOffers({ baseUrl: safeBaseUrl, fetchImpl, timeoutMs }),
+    pollDynamicSessionOffers({
+      baseUrl: safeBaseUrl,
+      fetchImpl,
+      timeoutMs,
+      maxAttempts: offerPollMaxAttempts,
+      intervalMs: offerPollIntervalMs,
+      sleepImpl
+    }),
     fetchDynamicMinerIndex({ baseUrl: safeBaseUrl, fetchImpl, timeoutMs, nowMs, maxAgeMs })
   ]);
 
@@ -614,6 +797,9 @@ export async function runDynamicMinerDiscovery({
   const offersRes = offersOutcome.status === 'fulfilled'
     ? offersOutcome.value
     : (errors.push(`/api/session-offers failed: ${offersOutcome.reason?.message || 'error'}`), null);
+  if (offersRes && !offersRes.ok && offersRes.error) {
+    errors.push(`/api/session-offers failed after ${offersRes.attempts} attempt(s): ${offersRes.error}`);
+  }
   const indexRes = indexOutcome.status === 'fulfilled'
     ? indexOutcome.value
     : (errors.push(`/api/miners failed: ${indexOutcome.reason?.message || 'error'}`), null);
@@ -630,9 +816,18 @@ export async function runDynamicMinerDiscovery({
     eligible: false,
     status: 'unverified',
     offerCountFromIndex: offersRes?.count ?? 0,
+    offerVerified: false,
+    endpointAdFound: Boolean(endpointAdFound),
+    endpointAdVerified: Boolean(endpointAdVerified),
+    sessionProofVerified: Boolean(sessionProofVerified),
     sdkMethodsUsed: [],
     reasons: []
   };
+
+  let offerFound = false;
+  let offerVerified = false;
+  let offerFailureReason = null;
+  let eligibilityReport = null;
 
   if (pickRes?.ok && pickRes.pick) {
     const pick = pickRes.pick;
@@ -679,11 +874,17 @@ export async function runDynamicMinerDiscovery({
       };
     }
 
+    const freshOk = (!liveRes || liveRes.freshness.ok) && (!indexRes || indexRes.freshness.ok);
+    const freshnessReasons = [];
     if (liveRes && !liveRes.freshness.ok) {
-      verification.reasons.push(`Live miner list freshness failed: ${liveRes.freshness.reason}`);
+      const msg = `Live miner list freshness failed: ${liveRes.freshness.reason}`;
+      freshnessReasons.push(msg);
+      verification.reasons.push(msg);
     }
     if (indexRes && !indexRes.freshness.ok) {
-      verification.reasons.push(`Miner index freshness failed: ${indexRes.freshness.reason}`);
+      const msg = `Miner index freshness failed: ${indexRes.freshness.reason}`;
+      freshnessReasons.push(msg);
+      verification.reasons.push(msg);
     }
     if (liveRes && !liveEntry) {
       verification.reasons.push('Selected miner from /pick is not present in the current safe /live miner list.');
@@ -694,13 +895,16 @@ export async function runDynamicMinerDiscovery({
       const offerMiner = entry.miner || entry.offer?.miner;
       return offerMiner === pick.miner;
     });
+    offerFound = matchingOffers.length > 0;
 
-    if (!offersRes) {
+    if (!offersRes || !offersRes.ok) {
       verification.status = 'offers_unavailable';
-      verification.reasons.push('Signed offer index could not be retrieved; failing closed.');
+      offerFailureReason = 'Signed offer index could not be retrieved; failing closed.';
+      verification.reasons.push(offerFailureReason);
     } else if (offersRes.count === 0 || matchingOffers.length === 0) {
       verification.status = 'no_signed_offers';
-      verification.reasons.push('No signed session offers were returned by /api/session-offers; cannot cryptographically verify or mark miner eligible.');
+      offerFailureReason = `No signed session offers were returned by /api/session-offers after ${offersRes.attempts} attempt(s); cannot cryptographically verify or mark miner eligible.`;
+      verification.reasons.push(offerFailureReason);
     } else {
       let verifiedOffer = null;
       const offerFailures = [];
@@ -727,14 +931,8 @@ export async function runDynamicMinerDiscovery({
       }
 
       if (verifiedOffer) {
-        const escrowOk = escrowCheck.sufficient !== false && verifiedOffer.escrowSufficient !== false;
-        const freshOk = (!liveRes || liveRes.freshness.ok) && (!indexRes || indexRes.freshness.ok);
-        const eligible = escrowOk && freshOk && Boolean(liveEntry || !liveRes);
-        verification.verified = true;
-        verification.eligible = eligible;
-        verification.status = eligible ? 'verified_eligible' : 'verified_blocked';
-        selectedCandidate.trusted = eligible;
-        selectedCandidate.eligible = eligible;
+        offerVerified = true;
+        verification.offerVerified = true;
         if (verifiedOffer.requiredEscrowFlop != null) {
           escrowCheck.requiredMinEscrowFlop = Math.max(
             escrowCheck.requiredMinEscrowFlop ?? 0,
@@ -742,17 +940,112 @@ export async function runDynamicMinerDiscovery({
           );
           escrowCheck.sufficient = safeFlop >= escrowCheck.requiredMinEscrowFlop;
         }
+        const escrowOk = escrowCheck.sufficient !== false && verifiedOffer.escrowSufficient !== false;
+        const eligible = escrowOk && freshOk && Boolean(liveEntry || !liveRes) && Boolean(endpointAdFound && endpointAdVerified) && Boolean(sessionProofVerified);
+        verification.verified = Boolean(offerVerified && endpointAdVerified && sessionProofVerified);
+        verification.eligible = eligible;
+        verification.status = eligible
+          ? 'verified_eligible'
+          : (!endpointAdFound || !endpointAdVerified
+            ? 'missing_endpoint_ad'
+            : (!sessionProofVerified ? 'missing_session_proof' : 'verified_blocked'));
+        selectedCandidate.trusted = eligible;
+        selectedCandidate.eligible = eligible;
+        if (!endpointAdFound || !endpointAdVerified) {
+          verification.reasons.push(endpointAdReason || 'No verified signed MinerEndpointAd; unsigned discovery metadata cannot establish eligibility.');
+        }
+        if (!sessionProofVerified) {
+          verification.reasons.push(sessionProofReason || 'No verified session proof (POST /session/info-proof is not executed in read-only GET mode).');
+        }
       } else {
         verification.status = 'verification_failed';
+        offerFailureReason = offerFailures.join(' ');
         verification.reasons.push(...offerFailures);
       }
     }
+
+    eligibilityReport = buildEligibilityReport({
+      minerDiscovered: true,
+      minerAdvertised: Boolean(liveEntry) && (!liveRes || liveRes.freshness.ok),
+      minerAdvertisedReason: !liveEntry
+        ? 'Selected miner from /pick is not present in the safe /live miner list.'
+        : (!liveRes?.freshness?.ok ? `Live list freshness failed: ${liveRes.freshness.reason}` : null),
+      signedSessionOfferFound: offerFound,
+      signedSessionOfferFoundReason: offerFailureReason,
+      signedSessionOfferVerified: offerVerified,
+      signedSessionOfferVerifiedReason: offerVerified ? null : offerFailureReason,
+      signedEndpointAdFound: Boolean(endpointAdFound),
+      signedEndpointAdFoundReason: endpointAdFound ? null : (endpointAdReason || undefined),
+      signedEndpointAdVerified: Boolean(endpointAdVerified),
+      signedEndpointAdVerifiedReason: endpointAdVerified ? null : (endpointAdReason || undefined),
+      sessionProofVerified: Boolean(sessionProofVerified),
+      sessionProofVerifiedReason: sessionProofVerified ? null : (sessionProofReason || undefined),
+      escrowOk: escrowCheck.sufficient !== false,
+      escrowReason: escrowCheck.sufficient === false ? escrowCheck.note : null,
+      freshnessOk: freshOk,
+      freshnessReason: freshnessReasons.join(' ') || null
+    });
+    selectedCandidate.eligibilityReport = eligibilityReport;
   } else if (pickRes && !pickRes.ok) {
     verification.status = 'pick_rejected';
     verification.reasons.push(pickRes.reason);
+    eligibilityReport = buildEligibilityReport({
+      minerDiscovered: false,
+      minerDiscoveredReason: pickRes.reason
+    });
   } else {
     verification.status = 'pick_unavailable';
     verification.reasons.push('Dynamic /pick selection could not be retrieved.');
+    eligibilityReport = buildEligibilityReport({
+      minerDiscovered: false,
+      minerDiscoveredReason: 'Dynamic /pick selection could not be retrieved.'
+    });
+  }
+
+  const candidateEligibilityReports = [];
+  if (selectedCandidate) {
+    candidateEligibilityReports.push({
+      id: selectedCandidate.id,
+      miner: selectedCandidate.miner,
+      endpoint: selectedCandidate.endpoint,
+      model: selectedCandidate.model,
+      eligible: selectedCandidate.eligible,
+      eligibilityReport: selectedCandidate.eligibilityReport
+    });
+  }
+  const seenMiners = new Set(selectedCandidate ? [`${selectedCandidate.miner}|${selectedCandidate.model}`] : []);
+  const allDiscovered = [
+    ...(liveRes?.miners || []).map(m => ({ ...m, fromLive: true })),
+    ...(indexRes?.miners || []).filter(m => isPlainObject(m) && !isOfflineExcludedMiner(m)).map(m => ({ ...m, fromLive: false }))
+  ];
+  for (const entry of allDiscovered) {
+    if (!entry?.miner || !entry?.model) continue;
+    const key = `${entry.miner}|${entry.model}`;
+    if (seenMiners.has(key)) continue;
+    seenMiners.add(key);
+    const matchingOffers = (offersRes?.offers || []).filter(o => isPlainObject(o) && (o.miner || o.offer?.miner) === entry.miner);
+    const report = buildEligibilityReport({
+      minerDiscovered: true,
+      minerAdvertised: Boolean(entry.fromLive && liveRes?.freshness?.ok),
+      minerAdvertisedReason: !entry.fromLive
+        ? 'Miner appeared in /api/miners index but not in the current safe /live list.'
+        : (!liveRes?.freshness?.ok ? `Live list freshness failed: ${liveRes?.freshness?.reason}` : null),
+      signedSessionOfferFound: matchingOffers.length > 0,
+      signedSessionOfferFoundReason: matchingOffers.length > 0 ? null : 'No signed SessionOffer matching this miner was returned by /api/session-offers.',
+      signedSessionOfferVerified: false,
+      signedSessionOfferVerifiedReason: matchingOffers.length > 0 ? 'Candidate was not selected for full offer verification.' : 'No signed SessionOffer available to verify.',
+      signedEndpointAdFound: false,
+      signedEndpointAdVerified: false,
+      sessionProofVerified: false
+    });
+    candidateEligibilityReports.push({
+      id: entry.id ?? null,
+      miner: entry.miner,
+      endpoint: entry.endpoint ?? null,
+      model: entry.model,
+      eligible: false,
+      eligibilityReport: report
+    });
   }
 
   const evidence = stripDangerousCommandFields({
@@ -767,12 +1060,24 @@ export async function runDynamicMinerDiscovery({
     sources: {
       pick: { ok: Boolean(pickRes?.ok), url: pickRes?.sourceUrl || null, commandFieldsStripped: Boolean(pickRes?.hadCommandFields), error: pickOutcome.status === 'rejected' ? String(pickOutcome.reason?.message || 'error') : (pickRes?.reason || null) },
       live: { ok: Boolean(liveRes), url: liveRes?.sourceUrl || null, updatedAt: liveRes?.updatedAt || null, head: liveRes?.head ?? null, fresh: liveRes?.freshness?.ok ?? false, minerCount: liveRes?.minerCount ?? 0, rejectedCount: liveRes?.rejectedCount ?? 0, error: liveOutcome.status === 'rejected' ? String(liveOutcome.reason?.message || 'error') : null },
-      sessionOffers: { ok: Boolean(offersRes), url: offersRes?.sourceUrl || null, count: offersRes?.count ?? 0, error: offersOutcome.status === 'rejected' ? String(offersOutcome.reason?.message || 'error') : null },
+      sessionOffers: {
+        ok: Boolean(offersRes?.ok),
+        url: offersRes?.sourceUrl || null,
+        count: offersRes?.count ?? 0,
+        attempts: offersRes?.attempts ?? 0,
+        maxAttempts: offersRes?.maxAttempts ?? offerPollMaxAttempts,
+        intervalMs: offersRes?.intervalMs ?? offerPollIntervalMs,
+        stoppedReason: offersRes?.stoppedReason ?? 'exhausted_errors',
+        attemptHistory: offersRes?.attemptHistory ?? [],
+        error: offersOutcome.status === 'rejected' ? String(offersOutcome.reason?.message || 'error') : (offersRes?.error || null)
+      },
       minersIndex: { ok: Boolean(indexRes), url: indexRes?.sourceUrl || null, operator: indexRes?.operator || null, network: indexRes?.network || null, updatedAt: indexRes?.updatedAt || null, readyCount: indexRes?.readyCount ?? null, fresh: indexRes?.freshness?.ok ?? false, error: indexOutcome.status === 'rejected' ? String(indexOutcome.reason?.message || 'error') : null }
     },
     selectedCandidate,
     escrowCheck,
     verification,
+    eligibilityReport,
+    candidates: candidateEligibilityReports,
     errors,
     persistedTo: null
   });
@@ -803,13 +1108,20 @@ export function formatDynamicDiscoveryText(result) {
     '## Malto Flops — Dynamic Miner Discovery (read-only)',
     `Checked: ${result.checkedAt} | Model: ${result.requestedModel} | Requested escrow: ${result.requestedFlop} FLOP`,
     `Status: ${result.verification.status} | Verified: ${result.verification.verified} | Eligible: ${result.verification.eligible}`,
-    `Sources: pick=${result.sources.pick.ok} live=${result.sources.live.ok}(${result.sources.live.minerCount}) offers=${result.sources.sessionOffers.count} index=${result.sources.minersIndex.ok}`
+    `Sources: pick=${result.sources.pick.ok} live=${result.sources.live.ok}(${result.sources.live.minerCount}) offers=${result.sources.sessionOffers.count} (attempts=${result.sources.sessionOffers.attempts ?? 1}/${result.sources.sessionOffers.maxAttempts ?? 1}, stop=${result.sources.sessionOffers.stoppedReason ?? 'single'}) index=${result.sources.minersIndex.ok}`
   ];
   if (result.selectedCandidate) {
     const c = result.selectedCandidate;
     lines.push(`Candidate: ${c.id || c.miner} | ${c.model} | ${c.endpoint} | minEscrow=${c.minEscrowFlop ?? '?'} FLOP | waiting=${c.waiting ?? '?'} in_progress=${c.inProgress ?? '?'}`);
   }
   lines.push(`Escrow check: sufficient=${result.escrowCheck.sufficient} — ${result.escrowCheck.note}`);
+  if (result.eligibilityReport?.stages?.length) {
+    lines.push('Eligibility stages:');
+    for (const s of result.eligibilityReport.stages) {
+      const badge = s.status === 'passed' ? 'PASS' : (s.status === 'missing' ? 'MISSING' : 'FAIL');
+      lines.push(`  ${s.stage}. [${badge}] ${s.label}${s.reason ? ` — ${s.reason}` : ''}`);
+    }
+  }
   for (const reason of result.verification.reasons || []) {
     lines.push(`Note: ${reason}`);
   }

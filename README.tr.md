@@ -112,22 +112,25 @@ Retry ve güvenlik davranışları:
 - **Bekleyen / belirsiz talepler**: `pending` veya `unknown` durumundaki bir talep **asla** yeni nonce ile değiştirilmemelidir. `finalized` olmuş talepler tekrar gönderilmez.
 - **Kilit kontrolleri**: `--faucet-lock-status` salt-okunurdur. `--faucet-lock-recover --confirm` aktif PID'i reddeder (`FAUCET_LOCK_ACTIVE`), silmeden hemen önce kilidi yeniden doğrular (`FAUCET_LOCK_CHANGED`), force override içermez, `POST` göndermez ve `requestOutcome: "unknown"` ile `currentNonce` değerini korur.
 
-## Dinamik Miner Keşfi ve İmzalı Offer Doğrulaması (Stage AH)
+## Dinamik Miner Keşfi, Bounded Offer Polling ve 8 Aşamalı Uygunluk Raporu (Stages AH–AJ)
 
 Çevrimdışı `m16` hariç aktif FLOP Testnet miner'larını dinamik olarak (`/pick`, `/live`, `/api/session-offers`, `/api/miners`) sorgulayan salt-okunur keşif komutları:
 
 ```powershell
-# Dinamik miner seçimi, canlı liste, escrow kontrolü ve imzalı offer doğrulaması (salt-okunur)
-npm start -- --miner-discovery --model qwen/qwen3-14b --flop 3 --json
+# Dinamik miner seçimi, canlı liste, sınırlı imzalı offer polling, escrow kontrolü ve 8 aşamalı uygunluk raporu (salt-okunur)
+npm start -- --miner-discovery --model qwen/qwen3-14b --flop 3 --offer-poll-attempts 3 --offer-poll-interval-ms 250 --json
 
 # Canlı miner listesi (salt-okunur)
 npm start -- --miner-live-list --json
 ```
 
-Güvenlik garantileri:
-- `src/flop/directory-providers/index.mjs` içindeki yalnızca HTTPS, SSRF ve `redirect: 'error'` korumalarını yeniden kullanır.
+Güvenlik garantileri ve polling davranışı:
+- `src/flop/directory-providers/index.mjs` içindeki yalnızca HTTPS, SSRF ve `redirect: 'error'` korumalarını yeniden kullanır. Yalnızca salt-okunur `GET` istekleri gönderilir; geçersiz/SSRF URL'ler retry yapmadan reddedilir.
+- `pollDynamicSessionOffers`, `/api/session-offers` ucunu yapılandırılabilir `--offer-poll-attempts` (1–10, varsayılan `3`), `--offer-poll-interval-ms` (0–30000, varsayılan `250`) ve katı zaman aşımıyla sorgular; yeterli offer kanıtı geldiğinde erken durur ve geçici boş beslemeleri, HTTP hatalarını, timeout'ları ve bozuk JSON yanıtlarını güvenle yönetir.
 - Yanıtlardan dönen `command` / `docker_command` / `shell` / `exec` / `cli` alanlarını temizler ve **asla çalıştırmaz**.
-- Çevrimdışı `m16` miner'ını aktif aday listesinden hariç tutar.
+- Çevrimdışı `m16` miner'ını aktif aday listesinden ve uygunluk raporlarından hariç tutar.
 - İstenen escrow tutarını `/pick` `min_escrow_flop` ve imzalı offer minimumu ile karşılaştırır; harcamayı sessizce yükseltmez.
-- `@flop-labs/sdk@0.19.0` (`computeChannel.sessionOfferMessage`, `computeChannel.verify`, `computeChannel.sameSessionAccount`) ile imza doğrular; `/api/session-offers` boş, bayat, uyuşmaz veya süresi dolmuşsa fail-closed kalır.
+- `@flop-labs/sdk@0.19.0` (`computeChannel.sessionOfferMessage`, `computeChannel.verify`, `computeChannel.sameSessionAccount`) ile imza doğrular; geçersiz imza, süresi dolmuş veya ileri tarihli offer, kimlik/endpoint/model/`modelHash` uyuşmazlığı (eksik `modelHash` dahil) ve yetersiz escrow durumlarını reddeder.
+- Her aday için 8 aşamalı uygunluk raporu üretir: (1) Miner discovered, (2) Miner advertised, (3) Signed session offer found, (4) Signed session offer verified, (5) Signed endpoint advertisement found, (6) Signed endpoint advertisement verified, (7) Session proof verified, (8) Final eligibility. İmzasız metadata **asla** `eligible: true` üretmez.
+- **MinerEndpointAd edinim durumu (Stage AJ)**: Kurulu `@flop-labs/sdk@0.19.0` (`dist/miner-admission.js`, `dist/miner-admission.d.ts`) incelemesi `POST /miner-endpoint` (mailbox yayını) ve `POST <endpoint>/session/info-proof` (oturum kanıtı challenge) rotalarını belgeler; imzalı `MinerEndpointAd` kayıtları için **public GET listeleme rotası yoktur**. Ayrıca `verifyMinerEndpointAd`, `minerEndpointMessage` ve `modelIdentityHash` üst düzey paketten veya `computeChannel` üzerinden re-export edilmediğinden yerel doğrulama `src/flop/endpoint-proof.mjs` ile yapılır. Operatörün 7 alanlı imzalı `MinerEndpointAd` JSON kaydını (`account_id`, `genesis_hash`, `enclave_key`, `endpoint`, `model_identity_hash`, `issued_at_ms`, `signature`) sağlaması gerekir. `https://github.com/Tayadesu/flop-testnet-miners` deposuna doğrudan uzaktan erişim bu ortamın politikası nedeniyle engellendiğinden o depodan belgelenmemiş rota varsayılmamıştır.
 - Temizlenmiş keşif kanıtlarını `.malto-flops-discovery.json` dosyasına (`.gitignore` içinde, faucet state'ten ayrı) atomik olarak kaydeder.
