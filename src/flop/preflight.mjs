@@ -5,6 +5,7 @@ import { hexToU8a, u8aToHex } from '@polkadot/util';
 import { readEndpointAdvertisement, verifyEndpointAdvertisement, proveEndpointReadiness } from './endpoint-proof.mjs';
 import { readMinerRegistry } from './miner-registry.mjs';
 import { checkNetworkHealth, evaluateQuoteEconomics, FIXED_U128_SCALE } from './network-health.mjs';
+import { validateSpendingConfig } from './payment.mjs';
 
 const PRECISIONS = ['FP32', 'FP16', 'BF16', 'INT8', 'INT4', 'Mixed'];
 const raw = value => {
@@ -55,9 +56,9 @@ export async function buildLivePreflight({ files = [], config, deps = {} }) {
   } catch (error) { blockers.push(`Miner registry cannot be read: ${error.message}`); }
   if (config.flopNetwork !== 'testnet') blockers.push('FLOP_NETWORK must be testnet.');
   if (config.dryRun || !config.flopLiveEnabled) blockers.push('Live mode requires DRY_RUN=false and FLOP_LIVE_ENABLED=true.');
+  const spending = validateSpendingConfig(config);
   if (config.flopMaxRequests !== 1) blockers.push('FLOP_MAX_REQUESTS must equal 1 for live-once.');
-  if (!(config.flopRequestEscrow > 0)) blockers.push('FLOP_REQUEST_ESCROW must be a positive, separately chosen channel escrow.');
-  if (!(config.flopMaxPerRequest > 0) || !(config.flopDailyBudget > 0)) blockers.push('Per-request and daily FLOP limits must be positive.');
+  if (!spending.ok) blockers.push(...spending.errors);
   for (const [name, value] of [['FLOP_AGENT_ADDRESS', config.flopAgentAddress], ['FLOP_MINER', config.flopMiner], ['FLOP_MINER_ENDPOINT', config.flopMinerEndpoint], ['FLOP_MODEL', config.flopModel], ['FLOP_MODEL_HASH', config.flopModelHash]]) if (!value) blockers.push(`${name} is not configured.`);
   const result = { status: 'blocked', readOnly: true, network: config.flopNetwork, networkHealth: { status: 'unavailable', healthy: false, latencyMs: null, bestBlock: null, finalizedBlock: null, finalityLagBlocks: null, nextFeeMultiplierRaw: null, blockers: [] }, genesis: { expected: null, connected: null, verified: false }, wallet: { address: config.flopAgentAddress || null, balance: null, status: 'unavailable' }, selectedMiner: config.flopMiner || null, selectedModel: config.flopModel || null, registry: { status: registryRecord ? 'verified-record-found' : 'verified-record-missing', endpoint: registryRecord?.endpoint ?? null, readinessVerificationTimestamp: registryRecord?.readinessVerificationTimestamp ?? null }, offer: { status: 'not-checked', signedOffer: null }, endpointAdvertisement: { status: 'not-checked', source: config.flopEndpointAdFile || null }, sessionReadiness: { status: 'not-checked' }, openingEvidence: { status: 'supported', method: 'derive channel ID from pinned offer, scan finalized blocks for exact ChannelOpened event, match extrinsic hash and storage; recover by ledger expectation' }, quote: null, voucherConditions: 'Potential eligibility only for finalized delivered inference; same-account and free-broker activity are excluded. Actual voucher credit remains unavailable.', blockers };
   if (!registryRecord) blockers.push('No independently verified miner record matches the configured miner, endpoint and model in the local registry. Run read-only discovery and resolve endpoint evidence first.');

@@ -144,7 +144,7 @@ test('Stage AH: model and FLOP input validation rejects malformed values', () =>
   assert.throws(() => validateFlopAmount('NaN'));
 });
 
-test('Stage AH: /live excludes offline m16, rejects unsafe endpoints, and strips command fields', async () => {
+test('Stage AH: /live excludes configured offline miner, rejects unsafe endpoints, and strips command fields', async () => {
   const unsafeEndpoint = `http://${[127, 0, 0, 1].join('.')}:8080`;
   const { fetchImpl, seen } = makeRoutedFetch({
     '/live': jsonResponse({
@@ -152,13 +152,13 @@ test('Stage AH: /live excludes offline m16, rejects unsafe endpoints, and strips
       head: 2162324,
       command: 'echo should-be-stripped',
       miners: [
-        { id: 'm16', miner: MINER_B, endpoint: 'https://m16.example-testnet.invalid', model: MODEL_14B, min_escrow_flop: 2.5 },
+        { id: 'offline-node', miner: MINER_B, endpoint: 'https://offline-node.example-testnet.invalid', model: MODEL_14B, min_escrow_flop: 2.5 },
         { id: 'm99', miner: MINER_B, endpoint: unsafeEndpoint, model: MODEL_14B, min_escrow_flop: 1 },
         { id: 'm2', miner: MINER_A, endpoint: ENDPOINT_A, model: MODEL_14B, min_escrow_flop: 2.5, waiting: 0, in_progress: 3, docker_command: 'docker run x' }
       ]
     })
   });
-  const live = await fetchDynamicLiveList({ fetchImpl, nowMs: NOW_MS });
+  const live = await fetchDynamicLiveList({ fetchImpl, nowMs: NOW_MS, excludedMiners: ['offline-node'] });
   assert.equal(seen[0].init.redirect, 'error');
   assert.equal(seen[0].init.method, 'GET');
   assert.equal(live.minerCount, 1);
@@ -168,20 +168,25 @@ test('Stage AH: /live excludes offline m16, rejects unsafe endpoints, and strips
   assert.equal('docker_command' in live.miners[0], false);
 });
 
-test('Stage AH: /pick rejects offline m16 and model mismatch and strips command fields', async () => {
-  const m16Fetch = makeRoutedFetch({
+test('Stage AH: /pick rejects configured offline miner and model mismatch and strips command fields', async () => {
+  const excludedFetch = makeRoutedFetch({
     '/pick': jsonResponse({
       miner: MINER_A,
-      endpoint: 'https://m16.example-testnet.invalid',
+      endpoint: 'https://offline-node.example-testnet.invalid',
       model: MODEL_14B,
       min_escrow_flop: 2.5,
       command: 'bad-cmd'
     })
   });
-  const m16Res = await fetchDynamicPick({ model: MODEL_14B, flop: 3, fetchImpl: m16Fetch.fetchImpl });
-  assert.equal(m16Res.ok, false);
-  assert.equal(m16Res.hadCommandFields, true);
-  assert.match(m16Res.reason, /m16/i);
+  const excludedRes = await fetchDynamicPick({
+    model: MODEL_14B,
+    flop: 3,
+    fetchImpl: excludedFetch.fetchImpl,
+    excludedMiners: ['offline-node']
+  });
+  assert.equal(excludedRes.ok, false);
+  assert.equal(excludedRes.hadCommandFields, true);
+  assert.match(excludedRes.reason, /excluded as offline/i);
 
   const mismatchFetch = makeRoutedFetch({
     '/pick': jsonResponse({

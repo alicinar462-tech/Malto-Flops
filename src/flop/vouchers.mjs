@@ -3,7 +3,7 @@ import { withLedger } from './ledger.mjs';
 export const VOUCHER_TYPES = Object.freeze(['Agent', 'MinerInferenceFee', 'MinerBlockReward']);
 export const VOUCHER_STATUSES = Object.freeze(['verified', 'pending', 'unavailable', 'unknown']);
 
-const OFFICIAL_SDK_SOURCE = 'Official Testnet voucher docs define settled-inference eligibility and campaign timing, but do not document a balance/history endpoint. @flop-labs/sdk@0.19.0 exports no dedicated voucher query. A generic on-chain Assets read requires the Agent asset identity to be verified from finalized runtime metadata; no voucher amount is inferred without authoritative metadata binding.';
+const OFFICIAL_SDK_SOURCE = 'Official Testnet voucher docs define settled-inference eligibility and campaign timing, but do not document a balance/history endpoint. @flop-labs/sdk@0.20.0 exports no dedicated voucher query. A generic on-chain Assets read requires the Agent asset identity to be verified from finalized runtime metadata; no voucher amount is inferred without authoritative metadata binding.';
 
 function toRawStringOrNull(value) {
   if (value === null || value === undefined) return null;

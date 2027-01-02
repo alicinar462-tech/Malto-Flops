@@ -1,8 +1,11 @@
-import { createReadOnlyFlopClient } from './client.mjs';
+import { createReadOnlyFlopClient, loadEncryptedWallet } from './client.mjs';
 import { discoverMinerOffers, compareOffers } from './discovery.mjs';
-import { assertFlopLiveMode } from './payment.mjs';
 import { createReviewPrompt } from '../review/prompt.mjs';
 import { checkNetworkHealth, evaluateQuoteEconomics, FIXED_U128_SCALE } from './network-health.mjs';
+import { executeManagedSessionLifecycle } from './session-lifecycle.mjs';
+import { createDefaultEndpointEvidenceProvider } from './endpoint-evidence-provider.mjs';
+import { createSdkSessionExecutor } from './sdk-session-executor.mjs';
+import { assertFlopLiveMode } from './payment.mjs';
 
 function flopRaw(value) {
   if (!Number.isFinite(value) || value <= 0) throw new Error('FLOP spending limits must be positive finite values.');
@@ -49,9 +52,125 @@ export async function previewFlopReview({ files, config, deps = {} }) {
   } finally { await connection.disconnect(); }
 }
 
-export async function runFlopReview({ files, config, env = process.env, deps = {}, authorizeLiveOnce = false }) {
+export async function createLiveExecutionDependencies({ config, env = process.env, deps = {}, sdk = null } = {}) {
   assertFlopLiveMode(config);
-  if (!authorizeLiveOnce) throw new Error('Live inference requires the explicit --authorize-live-once acknowledgement.');
-  if (config.flopMaxRequests !== 1) throw new Error('Live-once requires FLOP_MAX_REQUESTS=1.');
-  throw new Error('Live inference remains fail-closed in this milestone. Opening-event recovery and endpoint proof validation are implemented, but signed endpoint-ad retrieval is not available from a documented official public GET route. Run --preflight for read-only diagnostics; no signing was attempted.');
+  const activeSdk = sdk || deps.sdk || await import('@flop-labs/sdk');
+  let connection = null;
+  let api = deps.api ?? null;
+  let genesisHash = deps.genesisHash ?? null;
+
+  if (!api) {
+    connection = await createReadOnlyFlopClient(config, { ...deps, sdk: activeSdk });
+    api = connection.api;
+    const connectedGenesis = api?.genesisHash?.toHex?.()?.toLowerCase?.() ?? '';
+    const expectedGenesis = connection.profile?.expectedGenesisHash?.toLowerCase?.() ?? '';
+    if (!connectedGenesis || !expectedGenesis || connectedGenesis !== expectedGenesis) {
+      await connection.disconnect().catch(() => {});
+      throw new Error('Connected Testnet chain genesis hash does not match the official SDK profile.');
+    }
+    genesisHash = api.genesisHash.toHex();
+  } else if (!genesisHash && typeof api.genesisHash?.toHex === 'function') {
+    genesisHash = api.genesisHash.toHex();
+  }
+
+  let signer = deps.signer ?? null;
+  let submitter = deps.submitter ?? null;
+
+  if (!submitter && !signer) {
+    const hasPassword = typeof env?.[config.flopKeyPasswordEnv] === 'string' && env[config.flopKeyPasswordEnv].length > 0;
+    if (!config.flopWalletKeystore || !hasPassword) {
+      if (connection) await connection.disconnect().catch(() => {});
+      throw new Error(
+        `Live execution remains fail-closed: configure FLOP_WALLET_KEYSTORE and ${config.flopKeyPasswordEnv}, or inject deps.signer / deps.submitter.`
+      );
+    }
+    signer = await loadEncryptedWallet(config, env, deps);
+  }
+
+  if (!submitter && signer && typeof activeSdk?.computeChannel?.FlopChainSubmitter === 'function') {
+    try {
+      submitter = new activeSdk.computeChannel.FlopChainSubmitter(api, signer);
+    } catch {
+      submitter = null;
+    }
+  }
+
+  return Object.freeze({
+    api,
+    signer,
+    submitter,
+    genesisHash,
+    sdk: activeSdk,
+    async disconnect() {
+      if (connection) await connection.disconnect().catch(() => {});
+    }
+  });
+}
+
+export async function runFlopReview({ files, config, env = process.env, deps = {}, authorizeLiveOnce = false }) {
+  const prompt = createReviewPrompt(files || []);
+  const endpointEvidenceProvider = deps.endpointEvidenceProvider
+    ?? createDefaultEndpointEvidenceProvider({
+      config,
+      bundlePath: deps.bundlePath ?? null,
+      storePath: deps.evidenceStorePath ?? null
+    });
+
+  let wiredDeps = deps;
+  let createdConnection = null;
+
+  const canAutoWireLive = config?.dryRun === false
+    && config?.flopLiveEnabled === true
+    && authorizeLiveOnce === true
+    && !deps.sessionExecutor
+    && (!deps.api || (!deps.signer && !deps.submitter))
+    && Boolean(deps.autoWireLiveDependencies === true);
+
+  if (canAutoWireLive) {
+    createdConnection = await createLiveExecutionDependencies({
+      config,
+      env,
+      deps,
+      sdk: deps.sdk ?? null
+    });
+    wiredDeps = {
+      ...deps,
+      api: createdConnection.api,
+      signer: createdConnection.signer,
+      submitter: createdConnection.submitter,
+      genesisHash: createdConnection.genesisHash,
+      sdk: createdConnection.sdk
+    };
+  }
+
+  const sessionExecutor = wiredDeps.sessionExecutor
+    ?? createSdkSessionExecutor({
+      config,
+      sdk: wiredDeps.sdk ?? null,
+      deps: wiredDeps
+    });
+
+  try {
+    return await executeManagedSessionLifecycle({
+      config,
+      request: {
+        miner: config.flopMiner,
+        endpoint: config.flopMinerEndpoint,
+        model: config.flopModel,
+        modelHash: config.flopModelHash,
+        prompt
+      },
+      deps: {
+        ...wiredDeps,
+        env,
+        endpointEvidenceProvider,
+        sessionExecutor
+      },
+      authorizeLiveOnce
+    });
+  } finally {
+    if (createdConnection) {
+      await createdConnection.disconnect();
+    }
+  }
 }

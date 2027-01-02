@@ -8,11 +8,59 @@ function amountToRaw(value) {
   return BigInt(whole) * 10n ** 18n + BigInt((fraction + '0'.repeat(18)).slice(0, 18));
 }
 
+/**
+ * Canonical spending configuration validation shared by payment gates,
+ * preflight, system readiness, SDK adapter status, and SpendingSubmitter.
+ * Zero, missing, negative, non-finite, or inconsistent limits always fail closed.
+ */
+export function validateSpendingConfig(config) {
+  const errors = [];
+  const requestEscrow = config?.flopRequestEscrow;
+  const maxPerRequest = config?.flopMaxPerRequest;
+  const dailyBudget = config?.flopDailyBudget;
+  const maxRequests = config?.flopMaxRequests;
+
+  const isPositiveFinite = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
+  const isPositiveInt = value => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
+
+  if (!isPositiveFinite(requestEscrow)) {
+    errors.push('FLOP_REQUEST_ESCROW must be a positive finite number.');
+  }
+  if (!isPositiveFinite(maxPerRequest)) {
+    errors.push('FLOP_MAX_PER_REQUEST must be a positive finite number.');
+  }
+  if (!isPositiveFinite(dailyBudget)) {
+    errors.push('FLOP_DAILY_BUDGET must be a positive finite number.');
+  }
+  if (!isPositiveInt(maxRequests)) {
+    errors.push('FLOP_MAX_REQUESTS must be a positive integer.');
+  }
+  if (isPositiveFinite(requestEscrow) && isPositiveFinite(maxPerRequest) && requestEscrow > maxPerRequest) {
+    errors.push('FLOP_REQUEST_ESCROW cannot exceed FLOP_MAX_PER_REQUEST.');
+  }
+  if (isPositiveFinite(maxPerRequest) && isPositiveFinite(dailyBudget) && maxPerRequest > dailyBudget) {
+    errors.push('FLOP_MAX_PER_REQUEST cannot exceed FLOP_DAILY_BUDGET.');
+  }
+
+  return Object.freeze({
+    ok: errors.length === 0,
+    errors: Object.freeze(errors),
+    limits: Object.freeze({
+      requestEscrow: isPositiveFinite(requestEscrow) ? requestEscrow : null,
+      maxPerRequest: isPositiveFinite(maxPerRequest) ? maxPerRequest : null,
+      dailyBudget: isPositiveFinite(dailyBudget) ? dailyBudget : null,
+      maxRequests: isPositiveInt(maxRequests) ? maxRequests : null
+    })
+  });
+}
+
 export function assertFlopLiveMode(config) {
   if (!config || config.flopNetwork !== 'testnet') throw new Error('FLOP live inference is restricted to Testnet.');
   if (config.dryRun || !config.flopLiveEnabled) throw new Error('FLOP inference requires both DRY_RUN=false and FLOP_LIVE_ENABLED=true.');
-  if (!(config.flopMaxPerRequest > 0) || !(config.flopDailyBudget > 0)) throw new Error('Set positive FLOP_MAX_PER_REQUEST and FLOP_DAILY_BUDGET spending limits.');
-  if (!config.flopMaxRequests) throw new Error('FLOP_MAX_REQUESTS must be positive.');
+  const spending = validateSpendingConfig(config);
+  if (!spending.ok) {
+    throw new Error(`Invalid FLOP spending configuration: ${spending.errors.join(' ')}`);
+  }
   return true;
 }
 

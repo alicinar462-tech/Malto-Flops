@@ -22,7 +22,7 @@ import { cryptoWaitReady } from '@polkadot/util-crypto';
 import { encodeAddress } from '@polkadot/util-crypto';
 
 function liveConfig(overrides = {}) {
-  return loadConfig({ DRY_RUN: 'false', FLOP_LIVE_ENABLED: 'true', FLOP_NETWORK: 'testnet', FLOP_MAX_PER_REQUEST: '2', FLOP_DAILY_BUDGET: '5', FLOP_MAX_REQUESTS: '3', FLOP_AGENT_ADDRESS: 'agent', FLOP_MINER: 'miner', FLOP_MINER_ENDPOINT: 'https://miner.invalid', FLOP_MODEL: 'model-v1', FLOP_MODEL_HASH: `0x${'1'.repeat(64)}`, ...overrides });
+  return loadConfig({ DRY_RUN: 'false', FLOP_LIVE_ENABLED: 'true', FLOP_NETWORK: 'testnet', FLOP_REQUEST_ESCROW: '1', FLOP_MAX_PER_REQUEST: '2', FLOP_DAILY_BUDGET: '5', FLOP_MAX_REQUESTS: '3', FLOP_AGENT_ADDRESS: 'agent', FLOP_MINER: 'miner', FLOP_MINER_ENDPOINT: 'https://miner.invalid', FLOP_MODEL: 'model-v1', FLOP_MODEL_HASH: `0x${'1'.repeat(64)}`, ...overrides });
 }
 
 test('read-only RPC close is bounded when an SDK provider never settles disconnect', async () => {

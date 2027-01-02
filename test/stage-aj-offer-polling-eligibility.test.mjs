@@ -425,7 +425,7 @@ test('Stage AJ: 8-stage eligibility keeps eligible=false when MinerEndpointAd or
       updated: FRESH_ISO,
       head: 2162500,
       miners: [
-        { id: 'm16', miner: otherAddress, endpoint: 'https://m16.example-testnet.invalid', model: MODEL_14B, min_escrow_flop: 2.5 },
+        { id: 'offline-node', miner: otherAddress, endpoint: 'https://offline-node.example-testnet.invalid', model: MODEL_14B, min_escrow_flop: 2.5 },
         { id: 'm2', miner: minerAddress, endpoint: ENDPOINT_A, model: MODEL_14B, min_escrow_flop: 2.5 }
       ]
     }),
@@ -448,7 +448,8 @@ test('Stage AJ: 8-stage eligibility keeps eligible=false when MinerEndpointAd or
     offerPollIntervalMs: 0,
     nowMs: NOW_MS,
     persist: false,
-    sdk
+    sdk,
+    excludedMiners: ['offline-node']
   });
 
   // Strictly read-only GET requests only
@@ -478,8 +479,8 @@ test('Stage AJ: 8-stage eligibility keeps eligible=false when MinerEndpointAd or
   assert.equal(stages[6].status, 'missing'); // Session proof verified
   assert.equal(stages[7].passed, false); // Final eligibility
 
-  // m16 excluded from candidate reports
-  assert.equal(result.candidates.some(c => String(c.id).toLowerCase() === 'm16'), false);
+  // configured offline miner excluded from candidate reports
+  assert.equal(result.candidates.some(c => String(c.id).toLowerCase() === 'offline-node'), false);
 
   const formatted = formatDynamicDiscoveryText(result);
   assert.match(formatted, /1\. \[PASS\] Miner discovered/);

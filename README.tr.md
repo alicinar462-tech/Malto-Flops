@@ -14,7 +14,7 @@ npm test
 npm run check
 ```
 
-Bu çalışma klasörü (`C:\Projects\Malto-Flops-Gemini`) `@flop-labs/sdk` **0.19.0** sürümünü hedefler. `package-lock.json` (`lockfileVersion: 3`) mevcuttur ve `package.json` ile tutarlıdır. `npm run setup`, `.env` dosyası yoksa `.env.example` dosyasından oluşturur.
+Bu çalışma klasörü (`C:\Projects\Malto-Flops-Gemini`) `@flop-labs/sdk` **0.20.0** sürümünü hedefler (Testnet runtime spec `1014062` ile doğrulandı). `package-lock.json` (`lockfileVersion: 3`) mevcuttur ve `package.json` ile tutarlıdır. Cüzdan yükleme, `encoding.content` alanına göre hem **`sr25519`** hem de **`ed25519`** (ör. Technocore DID Studio `pkcs8/ed25519` v3) Polkadot JSON keystore dosyalarını destekler. `npm run setup`, `.env` dosyası yoksa `.env.example` dosyasından oluşturur.
 
 ## Güvenlik varsayılanları
 
@@ -138,3 +138,17 @@ Güvenlik garantileri ve polling davranışı:
 - **Çevrimdışı operatör kanıt alımı (Stage AK)**: `--operator-bundle FILE`, operatörün sağladığı v1 JSON paketini seçilen adaya karşı doğrular (`genesisHash`, `miner`, `endpoint`, `enclaveKey`, 7 alanlı `MinerEndpointAd` `sr25519` imzası ve 5 dakikalık tazelik penceresi, `modelRegistry`, `offer`, `sessionProof`). Şablon (`isTemplate: true`), mock (`isMock: true`), sır alanı içeren, bayat, ileri tarihli veya uyuşmayan paketler reddedilir ve **asla** `eligible: true` üretmez.
 - **MinerEndpointAd edinimi ve session proof durumu (Stages AJ–AK)**: Kurulu `@flop-labs/sdk@0.19.0` (`dist/miner-admission.js`, `dist/miner-admission.d.ts`) incelemesi `POST /miner-endpoint` (mailbox yayını) ve `POST <endpoint>/session/info-proof` (oturum/enclave anahtarıyla `flop-session-info-v1`/`v2` imzalı 32 baytlık challenge) rotalarını belgeler; imzalı `MinerEndpointAd` kayıtları için **public GET listeleme rotası yoktur**. `https://github.com/Tayadesu/flop-testnet-miners` deposuna doğrudan uzaktan erişim ortam politikası nedeniyle engellenmiştir; resmî FLOP issue kayıtları ve `joachimber/flop-testnet-miners` fork'u `/live`, `/pick`, `/api/miners` ve `/api/session-offers` uçlarını public GET endpoint-ad rotası olmaksızın doğrular.
 - Temizlenmiş keşif kanıtlarını `.malto-flops-discovery.json` dosyasına (`.gitignore` içinde, faucet state'ten ayrı) atomik olarak kaydeder.
+
+## Bütünleşik Mimari ve Üretim Hazırlığı
+
+Malto Flops, tek operatör bağımlılığı olmadan 17 temel operasyonel bileşeni bütünleştirir ve varsayılan olarak fail-closed (`DRY_RUN=true`, `FLOP_LIVE_ENABLED=false`) çalışır:
+
+- **Endpoint kanıt sağlayıcı (`src/flop/endpoint-evidence-provider.mjs`)**: İmzalı `MinerEndpointAd` / `modelIdentity` / `sessionProof` edinimini `createOperatorBundleEvidenceProvider`, `createEvidenceStoreProvider` ve `createCompositeEndpointEvidenceProvider` arkasına izole eder.
+- **Yönetilen oturum yaşam döngüsü (`src/flop/session-lifecycle.mjs`)**: Canlı yetki kapıları, SDK `0.19.0` uyumluluğu, imzalı kanıt doğrulaması, ağ sağlığı, quote ekonomisi, ledger rezervasyonu, korumalı `onVerified -> sendAck` kancaları, güvenli kapanış ve settlement kaydını tek akışta birleştirir. `src/flop/operator.mjs` (`runFlopReview`) doğrudan bu akışı kullanır.
+- **Sistem hazırlık tanılaması (`src/flop/readiness.mjs`)**: Sır içermeyen, salt-okunur 17 bileşenlik hazırlık ve canlı aktivasyon raporu üretir.
+- **Dağıtım kılavuzu (`docs/PRODUCTION_DEPLOYMENT.md`)**: Güvenlik varsayılanları, sağlayıcı bağlantısı ve canlı aktivasyon kontrol listesi.
+
+```powershell
+# Birleşik salt-okunur sistem hazırlık raporu
+npm start -- --system-readiness [--json]
+```

@@ -120,20 +120,54 @@ test('Stage AC: Windows ACL enforcement uses safe argv, handles spaces/special c
       err => err.code === 'FAUCET_ACL_FAILED'
     );
 
-    // Real Windows icacls check: if sandbox retains inherited ACEs, strict enforcement MUST fail closed.
+    // Retained inherited ACE (I) must fail verification and throw FAUCET_ACL_FAILED when required.
+    const inheritedExec = async (_exe, args) => {
+      if (args.length === 1) {
+        return { stdout: `${args[0]} TESTHOST\\TestUser:(I)(F)\n` };
+      }
+      return { stdout: 'ok' };
+    };
+    const inheritedVerify = await verifyWindowsFileAcl(keyPath, {
+      platform: 'win32',
+      env: { USERDOMAIN: 'TESTHOST', USERNAME: 'TestUser' },
+      execFileFn: inheritedExec
+    });
+    assert.equal(inheritedVerify.ok, false);
+    assert.equal(inheritedVerify.inheritanceRemoved, false);
+    assert.equal(inheritedVerify.reason, 'inherited_acl_present');
+    await assert.rejects(
+      () => enforceWindowsFileAcl(keyPath, {
+        required: true,
+        platform: 'win32',
+        env: { USERDOMAIN: 'TESTHOST', USERNAME: 'TestUser' },
+        execFileFn: inheritedExec
+      }),
+      err => err.code === 'FAUCET_ACL_FAILED'
+    );
+
+    // Real Windows icacls check: either enforcement removes inheritance and passes strict verification,
+    // or (if the environment blocks stripping inherited ACEs) it MUST fail closed with FAUCET_ACL_FAILED.
     if (process.platform === 'win32') {
       const principal = resolveWindowsPrincipal();
       if (principal) {
-        const realVerify = await verifyWindowsFileAcl(keyPath);
-        if (!realVerify.inheritanceRemoved) {
-          await assert.rejects(
-            () => enforceWindowsFileAcl(keyPath, { required: true }),
-            err => err.code === 'FAUCET_ACL_FAILED'
-          );
+        let enforced = null;
+        let enforceError = null;
+        try {
+          enforced = await enforceWindowsFileAcl(keyPath, { required: true });
+        } catch (err) {
+          enforceError = err;
+        }
+        const postVerify = await verifyWindowsFileAcl(keyPath);
+        if (enforceError) {
+          assert.equal(enforceError.code, 'FAUCET_ACL_FAILED');
+          assert.equal(postVerify.ok, false);
         } else {
-          const real = await enforceWindowsFileAcl(keyPath, { required: true });
-          assert.equal(real.applied, true);
-          assert.equal(real.verified, true);
+          assert.equal(enforced.applied, true);
+          assert.equal(enforced.verified, true);
+          assert.equal(postVerify.ok, true);
+          assert.equal(postVerify.hasOwnerFull, true);
+          assert.equal(postVerify.inheritanceRemoved, true);
+          assert.deepEqual(postVerify.unexpectedPrincipals, []);
         }
       }
     }

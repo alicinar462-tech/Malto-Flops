@@ -1,3 +1,6 @@
+import { mkdir, open, readFile, rename } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { isCloseRetryableError } from './sdk-compat.mjs';
 
 export const DEFAULT_CLOSE_SAFETY_BUFFER_BLOCKS = 30n;
@@ -152,6 +155,94 @@ export async function persistVerifiedBeforeAck({ receipt, claim, timingCheck, on
   await onVerified(receipt, claim);
   const ackResult = await sendAck(receipt, claim);
   return Object.freeze({ persisted: true, ackSent: true, ackResult });
+}
+
+function serializeJsonSafe(value) {
+  return JSON.stringify(value, (_key, item) => (typeof item === 'bigint' ? item.toString() : item), 2);
+}
+
+async function writeJsonAtomic(filePath, data) {
+  const target = resolve(filePath);
+  await mkdir(dirname(target), { recursive: true });
+  const temp = `${target}.${randomUUID()}.tmp`;
+  const handle = await open(temp, 'wx', 0o600);
+  try {
+    await handle.writeFile(serializeJsonSafe(data), 'utf8');
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await rename(temp, target);
+}
+
+export function createDurableTurnStore({ storePath = '.malto-flops-verified-turns.json' } = {}) {
+  const target = resolve(storePath);
+  async function readStore() {
+    try {
+      const parsed = JSON.parse(await readFile(target, 'utf8'));
+      if (parsed?.version !== 1 || !parsed.turns || typeof parsed.turns !== 'object' || Array.isArray(parsed.turns)) {
+        throw new Error('Invalid verified-turns store format.');
+      }
+      return parsed;
+    } catch (error) {
+      if (error.code === 'ENOENT') return { version: 1, turns: {} };
+      throw new Error(`Durable verified-turn store is unreadable: ${error.message}`);
+    }
+  }
+  return Object.freeze({
+    storePath: target,
+    async getRecord(turnKey) {
+      const store = await readStore();
+      return store.turns[turnKey] ?? null;
+    },
+    async readAll() {
+      return readStore();
+    },
+    async persistVerified(turnKey, receipt, claim = {}) {
+      if (!turnKey || typeof turnKey !== 'string') {
+        throw new TypeError('turnKey is required for durable receipt persistence.');
+      }
+      const store = await readStore();
+      const existing = store.turns[turnKey];
+      if (existing) {
+        return Object.freeze({ ...existing, duplicate: true });
+      }
+      const record = {
+        turnKey,
+        operationId: claim.operationId ?? null,
+        requestId: claim.requestId ?? null,
+        channelId: claim.channelId ?? receipt?.channelId ?? null,
+        agentSendMs: claim.agentSendMs ?? null,
+        agentRecvMs: claim.agentRecvMs ?? null,
+        timingStatus: claim.timingStatus ?? 'Eligible',
+        verifiedAt: claim.verifiedAt ?? new Date().toISOString(),
+        acked: false,
+        ackedAt: null,
+        output: receipt?.output ?? null,
+        receiptSummary: {
+          minerRecvMs: receipt?.minerRecvMs ?? null,
+          minerDoneMs: receipt?.minerDoneMs ?? null,
+          latencyMs: receipt?.latencyMs ?? null
+        }
+      };
+      store.turns[turnKey] = record;
+      await writeJsonAtomic(target, store);
+      return Object.freeze({ ...record, duplicate: false });
+    },
+    async markAcked(turnKey, ackedAt = new Date().toISOString()) {
+      const store = await readStore();
+      const existing = store.turns[turnKey];
+      if (!existing) {
+        throw new Error(`Cannot mark turn ACKed before durable verification persistence: ${turnKey}.`);
+      }
+      if (existing.acked) {
+        throw new Error(`Duplicate TurnAck blocked for durably ACKed key ${turnKey}.`);
+      }
+      store.turns[turnKey] = { ...existing, acked: true, ackedAt };
+      await writeJsonAtomic(target, store);
+      return Object.freeze({ ...store.turns[turnKey] });
+    }
+  });
 }
 
 /**

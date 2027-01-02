@@ -10,7 +10,7 @@
  *   is still stopping, another close is running, or its evidence is not ready.
  */
 
-export const SDK_VERSION_TARGET = '0.19.0';
+export const SDK_VERSION_TARGET = '0.20.0';
 export const DEFAULT_DIRECT_MAX_TOKENS = 2048;
 
 const CLOSE_RETRY_PATTERNS = [

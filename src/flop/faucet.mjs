@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { Keyring } from '@polkadot/keyring';
 import { cryptoWaitReady } from '@polkadot/util-crypto';
 import { u8aToHex } from '@polkadot/util';
+import { checkSdkKeyTypeCompatibility, detectKeystoreMetadata } from './client.mjs';
 import {
   DEFAULT_FAUCET_STATE_PATH,
   fingerprintReceipt,
@@ -113,8 +114,16 @@ export async function loadLocalWalletSigner({
   } catch {
     throw new Error('Wallet keystore file is not valid JSON.');
   }
+  const meta = detectKeystoreMetadata(json);
+  if (!meta.valid || !meta.supported) {
+    throw new Error(meta.reason || 'Unsupported or invalid wallet keystore format.');
+  }
+  const compat = checkSdkKeyTypeCompatibility(meta.keyType);
+  if (!compat.sdkSignerCompatible) {
+    throw new Error(compat.reason || `Unsupported wallet key type "${meta.keyType}".`);
+  }
   await cryptoWaitReady();
-  const keyring = new Keyring({ type: 'sr25519' });
+  const keyring = new Keyring({ type: meta.keyType, ss58Format: 42 });
   const pair = keyring.addFromJson(json);
   try {
     pair.unlock(password);
@@ -122,8 +131,12 @@ export async function loadLocalWalletSigner({
     throw new Error('Failed to unlock wallet keystore with the provided password.');
   }
   const address = pair.address;
+  if (meta.declaredAddress && address !== meta.declaredAddress) {
+    throw new Error('Derived wallet address does not match the keystore declared address.');
+  }
   return Object.freeze({
     address,
+    keyType: meta.keyType,
     async sign(messageBytes) {
       const sig = pair.sign(messageBytes);
       return u8aToHex(sig);
@@ -217,51 +230,105 @@ export async function inspectLocalWalletIdentity({
   let json;
   try {
     json = JSON.parse(raw);
-    if (!json || typeof json !== 'object' || Array.isArray(json) || typeof json.encoded !== 'string') {
-      throw new Error('Missing encoded keystore payload.');
-    }
   } catch {
     return Object.freeze({
       ...baseResult,
       ok: false,
       status: 'keystore_invalid',
+      keystoreFormat: null,
+      keyType: null,
       address: null,
+      declaredAddress: null,
+      addressMatchesDeclared: null,
       addressMatchesConfigured: null,
       addressMatchesFaucetState: null,
+      sdkSignerCompatible: null,
+      signatureTypeCompatible: null,
       reason: 'Wallet keystore file is not valid Polkadot keystore JSON.'
     });
   }
 
-  await cryptoWaitReady();
-  let pair;
-  try {
-    const keyring = new Keyring({ type: 'sr25519' });
-    pair = keyring.addFromJson(json);
-  } catch {
+  const meta = detectKeystoreMetadata(json);
+  if (!meta.valid) {
     return Object.freeze({
       ...baseResult,
       ok: false,
       status: 'keystore_invalid',
+      keystoreFormat: meta.keystoreFormat,
+      keyType: meta.keyType,
       address: null,
+      declaredAddress: meta.declaredAddress,
+      addressMatchesDeclared: null,
       addressMatchesConfigured: null,
       addressMatchesFaucetState: null,
-      reason: 'Could not derive sr25519 identity from keystore JSON.'
+      sdkSignerCompatible: null,
+      signatureTypeCompatible: null,
+      reason: meta.reason || 'Wallet keystore file is not valid Polkadot keystore JSON.'
+    });
+  }
+  if (!meta.supported) {
+    return Object.freeze({
+      ...baseResult,
+      ok: false,
+      status: 'unsupported_key_type',
+      keystoreFormat: meta.keystoreFormat,
+      keyType: meta.keyType,
+      address: null,
+      declaredAddress: meta.declaredAddress,
+      addressMatchesDeclared: null,
+      addressMatchesConfigured: null,
+      addressMatchesFaucetState: null,
+      sdkSignerCompatible: false,
+      signatureTypeCompatible: false,
+      reason: meta.reason
     });
   }
 
-  const address = pair.address;
+  const sdkCompat = checkSdkKeyTypeCompatibility(meta.keyType);
+  const compatFields = {
+    keystoreFormat: meta.keystoreFormat,
+    keyType: meta.keyType,
+    declaredAddress: meta.declaredAddress,
+    sdkSignerCompatible: sdkCompat.sdkSignerCompatible,
+    signatureTypeCompatible: sdkCompat.signatureTypeCompatible
+  };
+
+  await cryptoWaitReady();
+  let pair;
+  try {
+    const keyring = new Keyring({ type: meta.keyType, ss58Format: 42 });
+    pair = keyring.addFromJson(json);
+  } catch {
+    return Object.freeze({
+      ...baseResult,
+      ...compatFields,
+      ok: false,
+      status: 'keystore_invalid',
+      address: null,
+      addressMatchesDeclared: null,
+      addressMatchesConfigured: null,
+      addressMatchesFaucetState: null,
+      reason: `Could not derive ${meta.keyType} identity from keystore JSON.`
+    });
+  }
+
+  let address = pair.address;
   let unlocked = null;
   if (passwordEnvSet) {
     try {
       pair.unlock(env[passwordEnv]);
       unlocked = true;
+      address = pair.address;
     } catch {
+      const addressMatchesDeclared = meta.declaredAddress ? address === meta.declaredAddress : null;
       return Object.freeze({
         ...baseResult,
+        ...compatFields,
         ok: false,
         status: 'password_invalid',
         address,
         unlocked: false,
+        addressMatchesDeclared,
         addressMatchesConfigured: expectedAddress ? address === expectedAddress : null,
         addressMatchesFaucetState: faucetWalletAddress ? address === faucetWalletAddress : null,
         reason: `Failed to unlock wallet keystore using ${passwordEnv}.`
@@ -269,27 +336,36 @@ export async function inspectLocalWalletIdentity({
     }
   }
 
+  const addressMatchesDeclared = meta.declaredAddress ? address === meta.declaredAddress : null;
   const addressMatchesConfigured = expectedAddress ? address === expectedAddress : null;
   const addressMatchesFaucetState = faucetWalletAddress ? address === faucetWalletAddress : null;
-  const mismatch = addressMatchesConfigured === false || addressMatchesFaucetState === false;
+  const mismatch = addressMatchesDeclared === false
+    || addressMatchesConfigured === false
+    || addressMatchesFaucetState === false;
 
   return Object.freeze({
     ...baseResult,
-    ok: !mismatch && unlocked === true && receiptKeyValid,
+    ...compatFields,
+    ok: !mismatch && sdkCompat.sdkSignerCompatible && unlocked === true && receiptKeyValid,
     status: mismatch
       ? 'address_mismatch'
-      : (!passwordEnvSet
-        ? 'password_env_missing'
-        : (!receiptKeyValid ? 'receipt_key_not_ready' : 'ready')),
+      : (!sdkCompat.sdkSignerCompatible
+        ? 'sdk_signer_incompatible'
+        : (!passwordEnvSet
+          ? 'password_env_missing'
+          : (!receiptKeyValid ? 'receipt_key_not_ready' : 'ready'))),
     address,
     unlocked,
+    addressMatchesDeclared,
     addressMatchesConfigured,
     addressMatchesFaucetState,
     reason: mismatch
-      ? 'Derived wallet address does not match configured or recorded faucet wallet address.'
-      : (!passwordEnvSet
-        ? `Wallet password env var ${passwordEnv} is not set.`
-        : (receiptKeyError || (!receiptKeyValid ? 'FLOP_FAUCET_RECEIPT_KEY is not configured.' : null)))
+      ? 'Derived wallet address does not match declared, configured, or recorded faucet wallet address.'
+      : (!sdkCompat.sdkSignerCompatible
+        ? sdkCompat.reason
+        : (!passwordEnvSet
+          ? `Wallet password env var ${passwordEnv} is not set.`
+          : (receiptKeyError || (!receiptKeyValid ? 'FLOP_FAUCET_RECEIPT_KEY is not configured.' : null))))
   });
 }
 
@@ -299,8 +375,13 @@ export function formatWalletStatusText(status) {
     `Status: ${status.status}`,
     `Network: ${status.network} (testnet=${status.isTestnet})`,
     `Keystore configured: ${status.keystoreConfigured}`,
+    `Keystore format: ${status.keystoreFormat || 'unavailable'}`,
+    `Detected key type: ${status.keyType || 'unavailable'}`,
+    `SDK signer compatible: ${status.sdkSignerCompatible === null || status.sdkSignerCompatible === undefined ? 'unknown' : status.sdkSignerCompatible}`,
+    `Signature type compatible: ${status.signatureTypeCompatible === null || status.signatureTypeCompatible === undefined ? 'unknown' : status.signatureTypeCompatible}`,
     `Password env (${status.passwordEnv}): ${status.passwordEnvSet ? 'set' : 'unset'}`,
     `Derived SS58 address: ${status.address || 'unavailable'}`,
+    `Matches declared keystore address: ${status.addressMatchesDeclared === null || status.addressMatchesDeclared === undefined ? 'not declared' : status.addressMatchesDeclared}`,
     `Matches FLOP_AGENT_ADDRESS: ${status.addressMatchesConfigured === null ? 'not configured' : status.addressMatchesConfigured}`,
     `Matches faucet state address: ${status.addressMatchesFaucetState === null ? 'not recorded' : status.addressMatchesFaucetState}`,
     `Receipt key configured: ${status.receiptKeyConfigured}`,

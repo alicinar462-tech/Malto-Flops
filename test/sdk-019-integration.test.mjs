@@ -36,7 +36,7 @@ const FAKE_MODEL_IDENTITY = {
   backendModelName: 'test-model'
 };
 
-test('SDK 0.19.0 exposes all required session, store, journal, host, client, transport, and DA APIs', () => {
+test('SDK >= 0.19.0 (installed 0.20.0) exposes all required session, store, journal, host, client, transport, and DA APIs', () => {
   const compat = checkSdkCompatibility(sdk);
   assert.equal(compat.compatible, true);
   for (const key of [
@@ -52,7 +52,7 @@ test('SDK 0.19.0 exposes all required session, store, journal, host, client, tra
     'HttpSessionTransport',
     'HttpValidatorDa'
   ]) {
-    assert.equal(compat.features[key], true, `Expected SDK 0.19.0 feature ${key} to be exported`);
+    assert.equal(compat.features[key], true, `Expected SDK feature ${key} to be exported`);
   }
 });
 

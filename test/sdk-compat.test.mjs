@@ -14,8 +14,8 @@ import { loadConfig } from '../src/config.mjs';
 
 const validKey = () => new Uint8Array(32).fill(7);
 
-test('assertSessionKeyBytes enforces 32-byte Uint8Array per @flop-labs/sdk 0.19.0', () => {
-  assert.equal(SDK_VERSION_TARGET, '0.19.0');
+test('assertSessionKeyBytes enforces 32-byte Uint8Array per @flop-labs/sdk >= 0.19.0 (target 0.20.0)', () => {
+  assert.equal(SDK_VERSION_TARGET, '0.20.0');
   assert.equal(DEFAULT_DIRECT_MAX_TOKENS, 2048);
   const key = validKey();
   assert.equal(assertSessionKeyBytes(key, 'enclaveKey'), key);

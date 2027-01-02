@@ -14,7 +14,7 @@ npm test
 npm run check
 ```
 
-This workspace targets `@flop-labs/sdk` **0.19.0**, and `package-lock.json` (`lockfileVersion: 3`) is aligned with `package.json`. `npm run setup` creates `.env` from `.env.example` only when `.env` does not already exist. Keep keystores, passwords, tokens, and seed phrases out of Git.
+This workspace targets `@flop-labs/sdk` **0.20.0** (verified with Testnet runtime spec `1014062`), and `package-lock.json` (`lockfileVersion: 3`) is aligned with `package.json`. Wallet loading supports both **`sr25519`** and **`ed25519`** Polkadot JSON keystores (including Technocore DID Studio `pkcs8/ed25519` v3 keystores) selected strictly from `encoding.content`. `npm run setup` creates `.env` from `.env.example` only when `.env` does not already exist. Keep keystores, passwords, tokens, and seed phrases out of Git.
 
 ## Safety defaults
 
@@ -201,6 +201,20 @@ Safety guarantees & polling behavior:
 - **Offline operator evidence intake (Stage AK)**: `--operator-bundle FILE` validates an operator-supplied v1 JSON bundle against the discovered candidate (`genesisHash`, `miner`, `endpoint`, `enclaveKey`, 7-field `MinerEndpointAd` `sr25519` signature and 5-minute freshness, `modelRegistry`, `offer`, and `sessionProof`). Template (`isTemplate: true`), mock (`isMock: true`), secret-bearing, stale, future-dated, or mismatched bundles are rejected fail-closed and never produce `eligible: true`.
 - **MinerEndpointAd acquisition & session proof status (Stages AJ–AK)**: Inspecting installed `@flop-labs/sdk@0.19.0` (`dist/miner-admission.js`, `dist/miner-admission.d.ts`) confirms `POST /miner-endpoint` (mailbox publish) and `POST <endpoint>/session/info-proof` (32-byte random challenge signed with the session/enclave key over `flop-session-info-v1` / `v2`), with **no public GET listing route** for signed `MinerEndpointAd` records. Direct remote fetching of `https://github.com/Tayadesu/flop-testnet-miners` was blocked by environment policy; public FLOP issues and the `joachimber/flop-testnet-miners` fork confirm `/live`, `/pick`, `/api/miners`, and `/api/session-offers` without a public GET endpoint-ad route.
 - Persists sanitized discovery evidence separately to `.malto-flops-discovery.json` (gitignored).
+
+## Integrated Architecture & Production Readiness
+
+Malto Flops integrates 17 core operational areas with zero single-operator dependency and remains fail-closed by default (`DRY_RUN=true`, `FLOP_LIVE_ENABLED=false`).
+
+- **Endpoint evidence provider (`src/flop/endpoint-evidence-provider.mjs`)**: Isolates signed `MinerEndpointAd` / `modelIdentity` / `sessionProof` retrieval behind `createOperatorBundleEvidenceProvider`, `createEvidenceStoreProvider`, and `createCompositeEndpointEvidenceProvider`.
+- **Managed session lifecycle (`src/flop/session-lifecycle.mjs`)**: Unites live authorization gates, SDK `0.19.0` compatibility checks, signed evidence resolution, network health, quote economics, ledger reservation, guarded `onVerified -> sendAck` hooks, safe closure, and settlement recording. `src/flop/operator.mjs` (`runFlopReview`) delegates directly to this pipeline.
+- **System readiness diagnostics (`src/flop/readiness.mjs`)**: Secret-free, read-only operational report covering all 17 components and live activation gates.
+- **Deployment guide (`docs/PRODUCTION_DEPLOYMENT.md`)**: Environment, safety defaults, provider wiring, and step-by-step live activation checklist.
+
+```powershell
+# Unified read-only system readiness report
+npm start -- --system-readiness [--json]
+```
 
 ## Tests
 

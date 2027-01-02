@@ -3,8 +3,9 @@
 This guide configures your **existing** FLOP Testnet wallet for read-only verification and a future explicitly authorized faucet request. Never paste passwords, mnemonics, private keys, or receipt keys into chat, source files, README files, `.env.example`, or plain terminal commands saved in shell history.
 
 ## Prerequisites
-- Store your Polkadot `sr25519` JSON keystore file **outside** the repository (for example, under a restricted folder in `%USERPROFILE%`).
-- Do **not** overwrite an existing keystore or generate a new wallet automatically.
+- Store your existing Polkadot JSON keystore file (**`sr25519`** or **`ed25519`**, e.g. Technocore DID Studio `encoding.content = ["pkcs8", "ed25519"]`, `encoding.type = ["scrypt", "xsalsa20-poly1305"]`, `encoding.version = "3"`) **outside** the repository (for example, under a restricted folder in `%USERPROFILE%`).
+- Do **not** convert, overwrite, or modify an existing keystore, and do **not** generate a new wallet automatically.
+- Malto Flops reads `encoding.content` to select the matching `@polkadot/keyring` algorithm (`sr25519` or `ed25519`) and rejects any mismatch between the derived SS58 address, the keystore's declared `address`, and `FLOP_AGENT_ADDRESS`.
 - Keep `DRY_RUN=true` and `FLOP_LIVE_ENABLED=false` as defaults.
 - `.gitignore` already excludes `.env`, `.env.*`, `*.key`, `*.keystore`, `*.keystore.json`, `*.wallet.json`, `wallet.json`, `keystore.json`, and `.malto-flops-faucet-state.json*`.
 
@@ -13,7 +14,7 @@ This guide configures your **existing** FLOP Testnet wallet for read-only verifi
 Run these commands inside `C:\Projects\Malto-Flops-Gemini` so secrets stay in memory for the current session only and are not written to PowerShell history or project files:
 
 ```powershell
-# Path to your existing Polkadot sr25519 JSON keystore (outside the repo)
+# Path to your existing Polkadot sr25519 or ed25519 JSON keystore (outside the repo)
 $env:FLOP_WALLET_KEYSTORE = Read-Host "Path to existing FLOP Testnet keystore JSON"
 
 # Keystore password (masked input; never printed)

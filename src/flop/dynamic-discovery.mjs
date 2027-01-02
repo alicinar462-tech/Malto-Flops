@@ -18,7 +18,7 @@ export const DEFAULT_OFFER_POLL_MAX_ATTEMPTS = 3;
 export const DEFAULT_OFFER_POLL_INTERVAL_MS = 250;
 export const MAX_OFFER_POLL_ATTEMPTS = 10;
 export const MAX_OFFER_POLL_INTERVAL_MS = 30_000;
-export const OFFLINE_EXCLUDED_MINERS = Object.freeze(['m16']);
+export const OFFLINE_EXCLUDED_MINERS = Object.freeze([]);
 export const TESTNET_GENESIS_HASH_HEX = '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800';
 
 const DANGEROUS_COMMAND_KEYS = Object.freeze(['command', 'docker_command', 'dockerCommand', 'cli', 'shell', 'exec']);
@@ -90,12 +90,16 @@ export function parseFlopToRaw(value) {
   return whole * ONE_FLOP_RAW + BigInt(frac);
 }
 
-export function isOfflineExcludedMiner(entry) {
+export function isOfflineExcludedMiner(entry, excludedMiners = OFFLINE_EXCLUDED_MINERS) {
   if (!entry || typeof entry !== 'object') return false;
+  const normalized = Array.isArray(excludedMiners)
+    ? excludedMiners.map(item => String(item || '').trim().toLowerCase()).filter(Boolean)
+    : [];
+  if (normalized.length === 0) return false;
   const label = String(entry.id || entry.label || entry.name || '').trim().toLowerCase();
-  if (OFFLINE_EXCLUDED_MINERS.includes(label)) return true;
+  if (normalized.includes(label)) return true;
   const endpoint = String(entry.endpoint || '').trim().toLowerCase();
-  for (const excluded of OFFLINE_EXCLUDED_MINERS) {
+  for (const excluded of normalized) {
     if (endpoint.startsWith(`https://${excluded}.`)) return true;
   }
   return false;
@@ -194,7 +198,8 @@ export async function fetchDynamicLiveList({
   fetchImpl = fetch,
   timeoutMs = 10_000,
   nowMs = Date.now(),
-  maxAgeMs = DEFAULT_MAX_EVIDENCE_AGE_MS
+  maxAgeMs = DEFAULT_MAX_EVIDENCE_AGE_MS,
+  excludedMiners = OFFLINE_EXCLUDED_MINERS
 } = {}) {
   const url = buildDynamicUrl(baseUrl, '/live');
   const res = await fetchSafeGetJson(url, { fetchImpl, timeoutMs });
@@ -211,8 +216,8 @@ export async function fetchDynamicLiveList({
       rejected.push({ reason: 'Malformed miner entry in /live.' });
       continue;
     }
-    if (isOfflineExcludedMiner(raw)) {
-      rejected.push({ id: raw.id || null, miner: raw.miner || null, reason: 'Excluded offline miner (operator guidance).' });
+    if (isOfflineExcludedMiner(raw, excludedMiners)) {
+      rejected.push({ id: raw.id || null, miner: raw.miner || null, reason: 'Excluded offline miner.' });
       continue;
     }
     const endpointCheck = validateSafeDirectoryEndpoint(raw.endpoint);
@@ -261,7 +266,8 @@ export async function fetchDynamicPick({
   model,
   flop,
   fetchImpl = fetch,
-  timeoutMs = 10_000
+  timeoutMs = 10_000,
+  excludedMiners = OFFLINE_EXCLUDED_MINERS
 } = {}) {
   const safeModel = validateModelId(model);
   const safeFlop = validateFlopAmount(flop);
@@ -275,11 +281,11 @@ export async function fetchDynamicPick({
   const hadCommandFields = DANGEROUS_COMMAND_KEYS.some(k => Object.prototype.hasOwnProperty.call(res.data, k));
   const clean = stripDangerousCommandFields(res.data);
 
-  if (isOfflineExcludedMiner(clean)) {
+  if (isOfflineExcludedMiner(clean, excludedMiners)) {
     return {
       ok: false,
       sourceUrl: url,
-      reason: 'Selected miner is explicitly excluded as offline (m16).',
+      reason: 'Selected miner is explicitly excluded as offline.',
       hadCommandFields,
       pick: null
     };
@@ -513,7 +519,8 @@ export async function verifyDynamicOfferAndAd({
   nowMs = Date.now(),
   currentBlock = null,
   maxAgeMs = DEFAULT_MAX_EVIDENCE_AGE_MS,
-  sdk = null
+  sdk = null,
+  excludedMiners = OFFLINE_EXCLUDED_MINERS
 } = {}) {
   const reasons = [];
   if (!isPlainObject(offerEntry)) {
@@ -549,8 +556,8 @@ export async function verifyDynamicOfferAndAd({
   const model = offerEntry.model || offerEntry.model_slug || offer.model || offer.model_slug || null;
 
   // 1. Offline miner check
-  if (isOfflineExcludedMiner({ miner: minerAddress, endpoint: endpointRaw, id: offerEntry.id })) {
-    reasons.push('Candidate miner is explicitly excluded as offline (m16).');
+  if (isOfflineExcludedMiner({ miner: minerAddress, endpoint: endpointRaw, id: offerEntry.id }, excludedMiners)) {
+    reasons.push('Candidate miner is explicitly excluded as offline.');
   }
 
   // 2. Identity match
@@ -768,7 +775,8 @@ export async function runDynamicMinerDiscovery({
   endpointAdFound = false,
   endpointAdReason = null,
   sessionProofVerified = false,
-  sessionProofReason = null
+  sessionProofReason = null,
+  excludedMiners = OFFLINE_EXCLUDED_MINERS
 } = {}) {
   const safeBaseUrl = validateDiscoveryBaseUrl(baseUrl);
   const safeModel = validateModelId(model);
@@ -776,8 +784,8 @@ export async function runDynamicMinerDiscovery({
   const checkedAt = new Date(nowMs).toISOString();
 
   const [pickOutcome, liveOutcome, offersOutcome, indexOutcome] = await Promise.allSettled([
-    fetchDynamicPick({ baseUrl: safeBaseUrl, model: safeModel, flop: safeFlop, fetchImpl, timeoutMs }),
-    fetchDynamicLiveList({ baseUrl: safeBaseUrl, fetchImpl, timeoutMs, nowMs, maxAgeMs }),
+    fetchDynamicPick({ baseUrl: safeBaseUrl, model: safeModel, flop: safeFlop, fetchImpl, timeoutMs, excludedMiners }),
+    fetchDynamicLiveList({ baseUrl: safeBaseUrl, fetchImpl, timeoutMs, nowMs, maxAgeMs, excludedMiners }),
     pollDynamicSessionOffers({
       baseUrl: safeBaseUrl,
       fetchImpl,
@@ -974,7 +982,8 @@ export async function runDynamicMinerDiscovery({
           nowMs,
           currentBlock: liveRes?.head ?? null,
           maxAgeMs,
-          sdk
+          sdk,
+          excludedMiners
         });
         verification.sdkMethodsUsed = [...new Set([...verification.sdkMethodsUsed, ...res.sdkMethodsUsed])];
         if (res.ok) {
@@ -1070,7 +1079,7 @@ export async function runDynamicMinerDiscovery({
   const seenMiners = new Set(selectedCandidate ? [`${selectedCandidate.miner}|${selectedCandidate.model}`] : []);
   const allDiscovered = [
     ...(liveRes?.miners || []).map(m => ({ ...m, fromLive: true })),
-    ...(indexRes?.miners || []).filter(m => isPlainObject(m) && !isOfflineExcludedMiner(m)).map(m => ({ ...m, fromLive: false }))
+    ...(indexRes?.miners || []).filter(m => isPlainObject(m) && !isOfflineExcludedMiner(m, excludedMiners)).map(m => ({ ...m, fromLive: false }))
   ];
   for (const entry of allDiscovered) {
     if (!entry?.miner || !entry?.model) continue;
@@ -1110,7 +1119,7 @@ export async function runDynamicMinerDiscovery({
     discoveryBaseUrl: safeBaseUrl,
     requestedModel: safeModel,
     requestedFlop: safeFlop,
-    excludedOfflineMiners: OFFLINE_EXCLUDED_MINERS,
+    excludedOfflineMiners: Object.freeze(Array.isArray(excludedMiners) ? [...excludedMiners] : []),
     sources: {
       pick: { ok: Boolean(pickRes?.ok), url: pickRes?.sourceUrl || null, commandFieldsStripped: Boolean(pickRes?.hadCommandFields), error: pickOutcome.status === 'rejected' ? String(pickOutcome.reason?.message || 'error') : (pickRes?.reason || null) },
       live: { ok: Boolean(liveRes), url: liveRes?.sourceUrl || null, updatedAt: liveRes?.updatedAt || null, head: liveRes?.head ?? null, fresh: liveRes?.freshness?.ok ?? false, minerCount: liveRes?.minerCount ?? 0, rejectedCount: liveRes?.rejectedCount ?? 0, error: liveOutcome.status === 'rejected' ? String(liveOutcome.reason?.message || 'error') : null },
